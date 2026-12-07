@@ -1,0 +1,31 @@
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env.production
+    volumes:
+      - jobpilot-data:/app/data   # database + backups
+    # Reachable only through Caddy. Remove the next line's 127.0.0.1 to expose directly (not recommended).
+    ports:
+      - "127.0.0.1:3000:3000"
+    shm_size: "1gb"               # Chromium needs more than Docker's default 64 MB
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - app
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env (e.g. jobs.example.com)}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  jobpilot-data:
+  caddy-data:
+  caddy-config:
