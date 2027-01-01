@@ -25,6 +25,13 @@ for (const trace of globSync(".next/**/*.nft.json")) {
   }
   const normalized = trace.replaceAll("\\","/");
   if (normalized.startsWith(".next/server/") && normalized.endsWith(".js.nft.json")) checkChunks(trace, files);
+  // Playwright reads its browser registry at runtime through a computed path.
+  const registry = "node_modules/playwright-core/browsers.json";
+  if (normalized.startsWith(".next/server/app/") &&
+      files.some(file => /^node_modules\/playwright-core\/index\.m?js$/.test(file)) &&
+      (!files.includes(registry) || !existsSync(registry))) {
+    throw new Error(`Missing ${registry} in ${trace}. Check outputFileTracingIncludes.`);
+  }
   const route = normalized.replace(/^\.next\/server\/app\//,"").replace(/\.js\.nft\.json$/,"");
   if (required.has(route) && ["chromium.br","fonts.tar.br","swiftshader.tar.br","al2023.tar.br"]
     .every(name => files.includes("node_modules/@sparticuz/chromium/bin/"+name))) required.delete(route);

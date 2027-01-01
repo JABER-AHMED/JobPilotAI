@@ -187,6 +187,11 @@ test("portal journey from registration to an interview", { timeout: 90000 }, asy
     await page.locator('textarea[rows="5"]').first().fill("I built 3 React applications");
     await click("Save changes");
     await page.getByRole("button", { name: "Saved", exact: true }).waitFor();
+    const cvId = new URL(page.url()).pathname.split("/").at(-1);
+    const pdf = await page.request.get(`/api/cv/${cvId}/pdf`);
+    assert.equal(pdf.status(), 200);
+    assert.equal(pdf.headers()["content-type"], "application/pdf");
+    assert.equal((await pdf.body()).subarray(0, 5).toString(), "%PDF-");
     await page.goto("/jobs");
     await page.getByText("Add a job manually").click();
     await fill({ url: "https://example.org/1", company: "Example AB", title: "Senior Fullstackutvecklare", location: "Stockholm",

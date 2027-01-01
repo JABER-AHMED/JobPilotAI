@@ -9,6 +9,8 @@ const nextConfig: NextConfig = {
     "next-server": ["./data/**/*", "./.env*"],
   },
   outputFileTracingIncludes: {
+    // Playwright resolves this registry dynamically, outside Next's static trace.
+    "/*": ["./node_modules/playwright-core/browsers.json"],
     "/api/cv/*/pdf": ["./node_modules/@sparticuz/chromium/bin/**"],
     "/cv-builder/*": ["./node_modules/@sparticuz/chromium/bin/**"],
   },

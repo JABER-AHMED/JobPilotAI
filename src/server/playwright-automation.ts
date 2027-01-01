@@ -1,5 +1,5 @@
 import "server-only";
-import { chromium, type Browser, type Page } from "playwright-core";
+import type { Browser, Page } from "playwright-core";
 import { checkUrl } from "@/lib/automation/url-guard";
 import {
   AutomationError,
@@ -173,6 +173,7 @@ export class PlaywrightAutomation implements BrowserAutomation {
     const bad = checkUrl(url, allowPrivate);
     if (bad) throw new AutomationError(`Unsafe URL: ${bad}`, false);
     return wrap(async () => {
+      const { chromium } = await import("playwright-core");
       const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_PATH || undefined });
       try {
         const context = await browser.newContext({ acceptDownloads: false, serviceWorkers: "block" });

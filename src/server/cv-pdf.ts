@@ -1,6 +1,5 @@
 import "server-only";
 import { saveCvPdf } from "./cv-storage";
-import { chromium } from "playwright-core";
 import { cvToText } from "@/lib/cv/ats";
 import { renderCvHtml } from "@/lib/cv/templates";
 import { nextCvVersion, type CvDoc } from "./cv-docs-repo";
@@ -9,6 +8,7 @@ import { nextCvVersion, type CvDoc } from "./cv-docs-repo";
 // Concurrent invocations on a warm instance share the extraction, never the browser.
 let executable: Promise<string> | undefined;
 async function launchBrowser() {
+  const { chromium } = await import("playwright-core");
   if (process.env.VERCEL === "1" || process.env.JOBPILOT_SERVERLESS_CHROMIUM === "1") {
     const { default: serverless } = await import("@sparticuz/chromium");
     executable ??= serverless.executablePath().catch(error => { executable = undefined; throw error; });
