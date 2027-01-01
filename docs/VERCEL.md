@@ -4,6 +4,18 @@ One Next.js project serves the website, server actions and API routes. Neon stor
 
 For optional [Apply with AI](ASSISTED_APPLY.md), keep browser submission disabled on Vercel. The web app queues requests in Neon. A local Mac worker fills supported forms only after you approve a specific preview.
 
+## Upgrade an existing deployment for Market and Insights
+
+Before deploying this version, add the nullable publication timestamp to the same Neon branch and database used by your production app. Back up the database first. In the Neon SQL Editor, select the schema owner and run [003-job-publication.sql](../src/server/migrations/003-job-publication.sql) once.
+
+```sql
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS published_at TIMESTAMPTZ;
+```
+
+If you manage migrations from the terminal, `npm run db:upgrade` includes the same change. It uses the exported `DATABASE_URL` or the one in `.env.local`. Verify it targets the intended database with owner privileges before running it. Keep the restricted login on Vercel. Older backups restored into a new database may also need this upgrade.
+
+Run `npm run vercel:verify` with the matching private runtime configuration, deploy and check `/api/health`. Open **Market** and **Insights** while signed in. Publication coverage starts with new listings that provide timestamps. This release needs no new environment variables.
+
 ## 1. Prepare private configuration
 
 If `.env.vercel.local` already exists, run `npm run vercel:verify` and skip creation. Keep the file private and out of Git. The verifier checks the restricted login, row security and visibility without an account context. A successful response does not test your password or every CV attachment.

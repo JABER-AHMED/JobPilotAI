@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 export type AIRequest = {
-  task: "cover_letter" | "answer" | "match" | "rewrite" | "interview";
+  task: "cover_letter" | "answer" | "match" | "rewrite" | "interview" | "career";
   promptName: string;
   promptVersion: string;
   system: string;

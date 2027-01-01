@@ -97,7 +97,7 @@ export default async function Dashboard() {
           ))}
         </div>
         <p className="mt-3 text-xs text-muted">Each confirmed application counts once. Log a screening, technical or final interview to include it in the interview rate.</p>
-        <Link className="mt-3 inline-block text-sm font-semibold text-primary" href="/insights">Compare interview rates →</Link>
+        <Link className="mt-3 inline-block text-sm font-semibold text-primary" href="/insights#conversion">Compare interview rates →</Link>
       </section>
 
       <KpiGrid stats={stats} usage={usage} minScore={settings.minMatchScore} />

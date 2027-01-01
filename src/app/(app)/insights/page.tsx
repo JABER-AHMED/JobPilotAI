@@ -1,3 +1,5 @@
+import { JourneyPanels } from "@/components/insights/journey";
+import { journeyReport, listingLimit } from "@/server/intelligence";
 import Link from "next/link";
 import { connection } from "next/server";
 import { Button, EmptyState, PageHeader } from "@/components/ui";
@@ -36,10 +38,12 @@ async function Report({searchParams}:Props) {
   await connection();
   const params = await searchParams;
   const days = periods.find(n => String(n) === params.days) ?? 0;
-  const report = await conversionReport(days,params.source ?? "",new Date(),params.role ?? "");
+  const [report, journey] = await Promise.all([conversionReport(days,params.source ?? "",new Date(),params.role ?? ""),journeyReport()]);
   const {total} = report;
   return <div className="space-y-5">
-    <form className={panel + " grid items-end gap-3 sm:grid-cols-2 xl:grid-cols-[1fr_1fr_1fr_auto_auto]"} action="/insights">
+    <JourneyPanels report={journey} limit={listingLimit}/>
+    <h2 id="conversion" className="scroll-mt-32 text-xl font-semibold">Interview conversion</h2>
+    <form className={panel + " grid items-end gap-3 sm:grid-cols-2 xl:grid-cols-[1fr_1fr_1fr_auto_auto]"} action="/insights#conversion">
       <label className="min-w-0 text-sm font-medium">Submitted
         <select name="days" className={field} defaultValue={days}>
           {periods.map(n => <option key={n} value={n}>{n ? "Last " + n + " days" : "All time"}</option>)}
@@ -82,8 +86,8 @@ async function Report({searchParams}:Props) {
 
 export default function InsightsPage(props:Props) {
   return <>
-    <PageHeader title="Interview conversion" description="See which applications turned into interviews and offers."
-      actions={<Link className="text-sm font-medium text-primary" href="/applications">Update stages →</Link>} />
+    <PageHeader title="Insights" description="Follow your search from the first match to an offer."
+      actions={<Link className="text-sm font-medium text-primary" href="/market">Explore market →</Link>} />
     <Report {...props} />
   </>;
 }

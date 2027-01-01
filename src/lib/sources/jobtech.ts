@@ -1,9 +1,11 @@
+import { publicationDate } from "./publication";
 import { z } from "zod";
 import type { RawJob } from "@/lib/engine/types";
 import type { SourceAdapter } from "./types";
 
 const label = z.object({ label: z.string().nullish() }).nullish();
 const hit = z.object({
+  publication_date: z.unknown().optional(),
   id: z.union([z.string(), z.number()]),
   headline: z.string(),
   webpage_url: z.string().nullish(),
@@ -44,6 +46,7 @@ export function mapJobTechHit(raw: unknown): RawJob | null {
   if (!url || !j.employer?.name) return null;
   return {
     source: "jobtech",
+    publishedAt: publicationDate(j.publication_date, true),
     externalId: String(j.id),
     url,
     company: j.employer.name,

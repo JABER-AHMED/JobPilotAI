@@ -12,12 +12,13 @@ const field = "min-w-0 rounded-xl border border-border bg-surface px-3 py-2.5 te
 async function Jobs({ searchParams }: PageProps<"/jobs">) {
   const params = await searchParams;
   const value = (key: string) => typeof params[key] === "string" ? params[key].trim().slice(0, 120) : "";
+  const jobId = Number(value("job"));
   const run = value("run");
   const recommended = value("recommended") === "1";
   const query = value("q"), status = recommended ? "" : value("status"), source = value("source"), saved = !recommended && value("saved") === "1";
   const page = Math.max(1, Math.min(100000, Math.floor(Number(value("page"))) || 1));
   const [{ jobs, total }, docs, settings] = await Promise.all([
-    searchJobs({ query, status, source, saved, page, recommended, run }), listCvDocs(), getAutomationSettings(),
+    searchJobs({ jobId: Number.isSafeInteger(jobId) ? jobId : 0, query, status, source, saved, page, recommended, run }), listCvDocs(), getAutomationSettings(),
   ]);
   const href = (n: number, onlySaved = saved, picks = recommended, batch = run) => "/jobs?" + new URLSearchParams({
     run:batch, q: query, status: picks ? "" : status, source, saved: onlySaved ? "1" : "", recommended:picks ? "1" : "", page: String(n),
@@ -36,6 +37,7 @@ async function Jobs({ searchParams }: PageProps<"/jobs">) {
         </nav>
         <span className="text-sm text-muted">{total} results</span>
       </div>
+      {!!jobId && <Link href="/jobs" className="text-sm text-primary">View all jobs →</Link>}
       {run && <p className="text-sm">Showing one discovery run. <Link className="text-primary" href={href(1,saved,recommended,"")}>Clear run filter</Link></p>}
       {recommended && <p className="text-sm text-muted">Unprepared roles ranked by fit. Saves and interviews lift similar titles. “Not interested” hides a listing and lowers others with the same title. Restore it in All jobs.</p>}
       <form key={href(page)} action="/jobs" className="grid gap-2 sm:grid-cols-2 xl:grid-cols-[1fr_auto_auto_auto_auto]">

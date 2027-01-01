@@ -24,8 +24,8 @@ export async function ready() {
       AND row_security_active('applications') AS restricted FROM pg_roles WHERE rolname=current_user`;
     if (!role?.restricted) return false;
   }
-  await db`SELECT u.id, a.bucket, i.token_hash, current_user_id()
-    FROM users u, auth_attempts a, registration_invites i LIMIT 0`;
+  await db`SELECT u.id, a.bucket, i.token_hash, j.published_at, current_user_id()
+    FROM users u, auth_attempts a, registration_invites i, jobs j LIMIT 0`;
   if (process.env.CV_STORAGE === "postgres") {
     const [files] = await db`SELECT has_table_privilege('cv_files','SELECT')
       AND has_table_privilege('cv_files','INSERT') AS usable`;

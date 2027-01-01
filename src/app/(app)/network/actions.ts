@@ -11,6 +11,7 @@ import type { Board } from "@/lib/sources/boards";
 
 export async function watchAction(form: FormData) {
   await watch(Object.fromEntries(form));
+  revalidatePath("/market");
   revalidatePath("/network");
 }
 

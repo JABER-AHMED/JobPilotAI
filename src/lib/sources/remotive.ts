@@ -1,9 +1,11 @@
+import { publicationDate } from "./publication";
 import { z } from "zod";
 import { htmlToText } from "@/lib/engine/normalize";
 import type { RawJob } from "@/lib/engine/types";
 import type { SourceAdapter } from "./types";
 
 const item = z.object({
+  publication_date: z.unknown().optional(),
   id: z.union([z.number(), z.string()]),
   url: z.string(),
   title: z.string(),
@@ -19,6 +21,7 @@ export function mapRemotiveJob(raw: unknown): RawJob | null {
   const j = p.data;
   return {
     source: "remotive",
+    publishedAt: publicationDate(j.publication_date),
     externalId: String(j.id),
     url: j.url,
     company: j.company_name,

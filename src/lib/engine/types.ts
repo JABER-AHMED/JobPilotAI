@@ -1,5 +1,6 @@
 export type RawJob = {
   source: string;
+  publishedAt?: string | null;
   externalId?: string | null;
   url: string;
   company: string;

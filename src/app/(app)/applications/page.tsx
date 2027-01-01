@@ -23,7 +23,10 @@ async function List({searchParams}:PageProps<"/applications">) {
     hosted ? queueView() : [], hosted && workerOnline(), requireUserId(), searchParams,
     listMilestones(), listCvs(), getAutomationSettings(), getAIProvider(),
   ]);
-  const apps = await listApplications(100,tasks.map(t=>t.id));
+  const focus = Number(params.app);
+  const pinned = tasks.map(t=>t.id);
+  if (Number.isSafeInteger(focus) && focus > 0) pinned.push(focus);
+  const apps = await listApplications(100,pinned);
   return (
     <>
     {hosted && <section id="worker" className="mb-5 space-y-2 rounded-2xl border border-border bg-surface p-5 text-sm">

@@ -152,7 +152,7 @@ export async function submitApplication(
       await log("Submission blocked before click", final.reason);
       return result("blocked", final.reason);
     }
-    await log("Submitting application");
+    await log("Submitting application", ctx.workerNonce ? "Mac worker" : "Browser automation");
     clicked = true;
     await session.submit();
     const page = await session.readPage().catch(() => ({ url: "", text: "" }));

@@ -45,6 +45,7 @@ const screens = {
   "/":"Interview progress",
   "/jobs":"All jobs",
   "/applications":"No applications yet",
+  "/market":"Market intelligence",
   "/insights":"No confirmed applications in this selection",
   "/network":"Company watchlist",
   "/cv-builder":"No CVs yet",
@@ -135,7 +136,7 @@ test("portal journey from registration to an interview", { timeout: 90000 }, asy
     assert.deepEqual(await cron.json(),{result:"disabled"});
     page.setDefaultTimeout(10000);
     const errors = [];
-    page.on("pageerror", err => errors.push(err.message));
+    page.on("pageerror", err => errors.push(new URL(page.url()).pathname+" "+err.message));
     const show = text => page.getByText(text).first().waitFor();
     const click = name => page.getByRole("button", { name, exact: true }).click();
     const fill = async fields => {
@@ -307,6 +308,24 @@ test("portal journey from registration to an interview", { timeout: 90000 }, asy
     await page.getByText("Interview rate", { exact: true }).locator("..").getByText("100%").waitFor();
     await page.getByText("Compare interview rates →").click();
     await show("Interview conversion");
+    await show("Apply with AI performance");
+    await page.getByRole("button",{name:"Applied · 1 job",exact:true}).click();
+    await show("Applied · 1 matching");
+    await page.getByLabel("Journey selection").selectOption("saved");
+    await page.getByLabel("Journey selection").selectOption("");
+    await page.goto("/market");
+    await show("Skills employers ask for");
+    await page.getByRole("link",{name:/React in profile/}).click();
+    await show(/React · 1 listing/);
+    await page.locator('a[href*="company=example"]').first().click();
+    await show("Your history · all time");
+    await show(/Recruiters · Taylor/);
+    await page.getByRole("button",{name:"Published",exact:true}).click();
+    await show(/No publication timestamps/);
+    await page.getByRole("button",{name:"Discovered",exact:true}).click();
+    await page.locator('#matches a[href^="/jobs?job="]').first().click();
+    await show("1 results");
+    await page.goto("/insights");
     await page.getByRole("combobox", { name: /Submitted/ }).selectOption("30");
     await page.getByRole("combobox", { name: /Job source/ }).selectOption("manual");
     await page.getByRole("combobox", { name: "Job title" }).selectOption("Senior Fullstackutvecklare");
@@ -323,7 +342,7 @@ test("portal journey from registration to an interview", { timeout: 90000 }, asy
     await page.getByText("Add a job manually").click();
     await fill({url:"https://job-boards.greenhouse.io/fixture/jobs/123456", company:"Demo Company",
       title:"Senior Full Stack Developer",location:"Stockholm",
-      description:"Full stack role with React, TypeScript and Node.js. 4+ years of experience."});
+      description:"Full stack role with React, TypeScript and Node.js. 4+ years of experience. Docker preferred."});
     await click("Add and evaluate");
     await show(/status: qualified/);
     const assisted = page.locator("details").filter({has:page.getByText("Apply with AI",{exact:true})});
@@ -337,6 +356,19 @@ test("portal journey from registration to an interview", { timeout: 90000 }, asy
     assert.equal(file.status(),200);
     assert.equal((await file.body()).subarray(0,5).toString(),"%PDF-");
     await click("Cancel request");
+    await show("Request form preview");
+    await page.goto("/market");
+    await page.getByRole("link",{name:/Sweden only/}).click();
+    await page.waitForURL(/sweden=1/);
+    await show("Week 1 · Docker");
+    await page.getByRole("link",{name:/Demo Company/}).first().click();
+    await show(/1 eligible for Apply with AI/);
+    await page.getByText("Add to watchlist").click();
+    assert.equal(await page.getByLabel("Board ID").inputValue(),"fixture");
+    await click("Watch company");
+    await show("On your watchlist →");
+    await page.getByRole("link",{name:"Apply with AI →"}).click();
+    await page.waitForURL(/applications\?app=\d+#app-\d+/);
     await show("Request form preview");
     await page.setViewportSize({ width: 390, height: 844 });
     const overflows = {};

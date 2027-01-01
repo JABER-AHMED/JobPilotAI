@@ -7,6 +7,7 @@ import { Icon, type IconName } from "@/components/ui/icons";
 
 const ICONS: Record<string, IconName> = {
   "/": "dashboard",
+  "/market": "globe",
   "/insights": "insights",
   "/network": "network",
   "/jobs": "search",

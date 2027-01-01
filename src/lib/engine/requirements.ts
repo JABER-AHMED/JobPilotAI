@@ -1,6 +1,9 @@
 import { splitList } from "./normalize";
 
 const technology = /(?<![\p{L}\d+#])(?:JavaScript|TypeScript|React(?:\.js)?|Node\.?js|Next\.?js|Vue(?:\.js)?|Angular|Java|Python|Kotlin|Swift|C\+\+|C#|\.NET|Ruby|Rust|PHP|PostgreSQL|Postgres|MySQL|SQL|Redis|Docker|Kubernetes|K8s|Terraform|Azure|AWS|GCP|GraphQL)(?![\p{L}\d+#])/giu;
+// Broader vocabulary for analytics only. Keep the application eligibility checks unchanged.
+const marketExtras = /(?<![\p{L}\d+#])(?:Linux|Windows|Git|GitHub Actions|CI\/CD|Jenkins|Ansible|Prometheus|Grafana|Kafka|MongoDB|Elasticsearch|Snowflake|Pandas|PyTorch|TensorFlow|Figma|HTML|CSS|Tailwind CSS|Svelte|Spring Boot|Django|FastAPI|Laravel|Power BI)(?![\p{L}\d+#])/giu;
+export const marketTechnology = new RegExp(technology.source + "|" + marketExtras.source,"giu");
 const mandatory = /\b(?:krav|kräver|obligatoriska?|måste|minst|required|mandatory|must|requirements|minimum|essential)\b/i;
 const preferred = /(?<!\p{L})(?:meriterande|önskvärt|plus|preferred|nice[- ]to[- ]have|optional|bonus|not required|inget krav)(?!\p{L})/iu;
 export const negated = /\b(?:not required|inget krav|inte ett krav|not needed)\b/i;
@@ -14,10 +17,10 @@ export function technologies(text: string) {
 }
 
 // Keep alternatives local to adjacent technology names. A second clause can impose another obligation.
-export function technologyGroups(text: string): string[][] {
+export function technologyGroups(text: string, vocabulary = technology): string[][] {
   const groups: string[][] = [];
   let end = 0;
-  for (const match of text.matchAll(technology)) {
+  for (const match of text.matchAll(vocabulary)) {
     const join = text.slice(end, match.index).trim();
     if (groups.length && /^,?\s*(or|eller)$/i.test(join)) groups[groups.length - 1].push(match[0]);
     else groups.push([match[0]]);

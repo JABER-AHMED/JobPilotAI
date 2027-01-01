@@ -86,11 +86,14 @@ export async function insertJob(j: {
   description?: string | null;
   dedupeKey: string;
   runId?: string;
+  publishedAt?: string | null;
 }): Promise<number | null> {
   try {
     const rows = await sql`
-      INSERT INTO jobs (user_id, source, external_id, url, company, title, location, employment_type, description, status, discovered_at, dedupe_key, run_id)
-      VALUES (current_user_id(), ${j.source}, ${j.externalId ?? null}, ${j.url}, ${j.company}, ${j.title}, ${j.location ?? null}, ${j.employmentType ?? null}, ${j.description ?? null}, 'new', ${now()}, ${j.dedupeKey}, ${j.runId ?? null})
+      INSERT INTO jobs (user_id, source, external_id, url, company, title, location, employment_type, description, status, discovered_at, dedupe_key, run_id, published_at)
+      VALUES (current_user_id(), ${j.source}, ${j.externalId ?? null}, ${j.url}, ${j.company}, ${j.title}, ${j.location ?? null}, ${j.employmentType ?? null}, ${j.description ?? null}, 'new', ${now()}, ${j.dedupeKey}, ${j.runId ?? null},
+        CASE WHEN ${/(?:Z|[+-]\d{2}:\d{2})$/.test(j.publishedAt ?? "")} THEN ${j.publishedAt ?? null}::timestamptz
+        ELSE ${j.publishedAt ?? null}::timestamp AT TIME ZONE 'Europe/Stockholm' END)
       RETURNING id
     `;
     return rows[0].id;
@@ -174,7 +177,7 @@ export async function listRescorableJobs(after: number) {
   return rows.map(toJob);
 }
 
-export type JobSearch = { query: string; status: string; source: string; saved: boolean; page: number; recommended?:boolean; run?:string };
+export type JobSearch = { query: string; status: string; source: string; saved: boolean; page: number; jobId?:number; recommended?:boolean; run?:string };
 export const PAGE_SIZE = 20;
 
 export async function searchJobs(filters: JobSearch) {
@@ -200,6 +203,7 @@ export async function searchJobs(filters: JobSearch) {
     FROM jobs j LEFT JOIN settings s ON s.user_id = j.user_id AND s.key = 'saved_job:' || j.id
     LEFT JOIN preferences p ON p.role=lower(j.title)
     WHERE j.user_id = current_user_id()
+      AND (${filters.jobId ?? 0}::bigint = 0 OR j.id=${filters.jobId ?? 0})
       AND (${status} = '' OR j.status = ${status})
       AND (${source} = '' OR j.source = ${source})
       AND (NOT ${saved} OR s.value='true')

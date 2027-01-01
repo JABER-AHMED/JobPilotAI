@@ -30,7 +30,7 @@ try {
   execFileSync("pg_ctl", ["start", "-w", "-D", cluster, "-l", join(root, "log"), "-o", `-h 127.0.0.1 -p ${port} -k ${root} -F`]);
   running = true;
   const schema = readFileSync("src/server/schema.sql", "utf8");
-  const migration = ["001-access.sql","002-cv-files.sql"].map(name => readFileSync("src/server/migrations/" + name,"utf8")).join("\n");
+  const migration = ["001-access.sql","002-cv-files.sql", "003-job-publication.sql"].map(name => readFileSync("src/server/migrations/" + name,"utf8")).join("\n");
   if (!schema.includes(migration)) throw new Error("Keep the access migration and fresh schema in sync");
   const install = sql => execFileSync("psql",[url,"-X","-v","ON_ERROR_STOP=1","-1","-f","-"],{input:sql});
   let runtime = url;

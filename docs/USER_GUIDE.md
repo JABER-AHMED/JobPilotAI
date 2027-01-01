@@ -105,6 +105,21 @@ The agent and the weekday scheduler only run while the server is running (`npm r
 5. After confirmation, open **Applications → Interview practice**. Use **Practice locally** or the optional AI button, answer aloud and reveal each follow-up. Practice uses the job description and the CV text saved at preparation or CV selection. For manually submitted applications, verify that the version matches. Old applications without a text snapshot and uploads without matching text cannot supply practice questions.
 6. In **Network → New contact**, save recruiter details and a follow-up date. Due and overdue contacts appear on the dashboard in Stockholm time. Choose **Mark followed up** after contacting the person, then edit the contact to schedule the next reminder. JobPilot sends no reminder emails.
 
+## Market intelligence
+
+Open **Market** for the most recent 500 unique jobs in your account. Choose **Strong · 80+** or **Sweden only** to narrow the sample. These listings may have closed. Counts describe your searches and manual entries, so employers you watch and the queries you run influence the results.
+
+- **Skills employers ask for** counts each recognised technology once per listing. English and Swedish wording helps distinguish requirements, preferences and mentions. A shared alternative such as “React or Vue” counts as a mention. Select a skill to inspect the listings. Check your tags in **Settings → Application Profile**. Separate tags with commas, semicolons or new lines. A missing tag alone cannot explain a rejection.
+- **Who is hiring most** ranks employers by listing count, with best match as the first tiebreaker. Open a company to see the roles, matching recruiter contacts and all-time application history. Employer names are matched after trimming spaces and ignoring case. Verify the careers board before choosing **Watch company**. An **Apply with AI** link opens the existing review workflow. It never submits by itself.
+- **When jobs appear** uses Stockholm weekdays and hours. Hover, tap or focus an occupied hour to see its count. **Published** includes valid publication timestamps from Platsbanken and Remotive. JobPilot interprets Platsbanken timestamps without an offset as Stockholm time and ignores ambiguous Remotive dates. Older listings remain undated. **Discovered** shows when JobPilot recorded the job.
+- **Learning roadmap** prioritises up to three missing skills by required and preferred listing counts. Local practice projects are free. **Personalise with AI** is optional and available to accounts with AI enabled and a daily allowance. It sends recognised skill names and aggregate demand counts. Review the project before adding demonstrated skills to your profile.
+
+## Application journey and worker results
+
+Open **Insights → From discovery to offer**. The chart uses the latest 500 unique listings. Select a coloured band or label to open the corresponding jobs and applications. Filter by saved jobs, score or a recent discovery run. Run summaries count all processed results, including duplicates and invalid records that have no separate listing in the diagram. Only confirmed applications continue to the latest recruitment stage.
+
+**Apply with AI performance** covers all applications. Candidate confirmations are separate from recorded worker attempts. Older records with no method and other automation count separately. Prepared drafts may also be awaiting review. Unverified sends require confirmation before they count as applied. Adjust the minutes per worker send for an illustrative estimate. The app does not time your work. The filters below this panel apply only to interview conversion.
+
 ## Interview conversion
 
 Open **Dashboard → Compare interview rates** or **Insights**. Choose a submission window, job source and job title, then select **Apply filters**. Each bar shows the percentage and count of confirmed applications that reached screening, a technical interview or a final interview. Mark the actual stages in **Applications**. An offer alone does not imply a recorded interview.

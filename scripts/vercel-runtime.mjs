@@ -37,6 +37,7 @@ export async function verify(db) {
     AND has_table_privilege('auth_attempts','UPDATE') AND has_table_privilege('cv_files','INSERT')
     AND NOT has_table_privilege('users','DELETE') AS restricted FROM pg_roles WHERE rolname=current_user`;
   check(rights?.restricted, "Runtime permissions check failed.");
+  await db`SELECT published_at FROM jobs LIMIT 0`;
   const [visible] = await db`SELECT EXISTS (SELECT FROM cv_files) OR EXISTS (SELECT FROM applications)
     OR EXISTS (SELECT FROM settings) AS unscoped`;
   check(!visible.unscoped, "Unscoped account data visible. Do not deploy.");

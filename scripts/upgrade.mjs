@@ -7,7 +7,7 @@ const db = postgres(process.env.DATABASE_URL, {
   max:1, onnotice:() => {},
 });
 try {
-  const migrations = ["001-access.sql", "002-cv-files.sql"];
+  const migrations = ["001-access.sql", "002-cv-files.sql", "003-job-publication.sql"];
   await db.begin(async tx => {
     await tx`SELECT id, email FROM users LIMIT 0`;
     await tx`SELECT user_id, application_id FROM audit_log LIMIT 0`;

@@ -84,6 +84,7 @@ async function ingestJob(raw: RawJob, ctx: Ctx): Promise<IngestOutcome> {
 
   const job = {
     source: raw.source,
+    publishedAt: raw.publishedAt,
     externalId,
     url,
     company,
