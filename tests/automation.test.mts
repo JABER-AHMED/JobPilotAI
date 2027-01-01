@@ -195,3 +195,50 @@ test("a prepared job that no longer matches is sent to review before opening a b
   assert.equal(f.calls.opened, 0);
   await setMode("autonomous");
 });
+
+test("assisted destinations are direct board links only",async()=>{
+  const { applicationUrl } = await import("../src/lib/automation/boards.ts");
+  const url = "https://jobs.eu.lever.co/fixture/ab12ff56-78ab-1234-5678-000000000001";
+  assert.equal(applicationUrl(url+"?source=example"),url+"/apply");
+  assert.equal(applicationUrl(url+"/apply"),url+"/apply");
+  for (const other of ["https://example.org/apply","https://jobs.lever.co.evil.example/a/jobs/1",
+      "https://job-boards.greenhouse.io/a/jobs/1/other","https://user@boards.greenhouse.io/test/jobs/1",
+      "http://boards.greenhouse.io/test/jobs/123","https://jobs.lever.co/fixture/"]) {
+    assert.equal(applicationUrl(other),null);
+  }
+});
+
+test("assisted approval expires, respects pauses and recovers a crashed worker without a second click",async()=>{
+  const { enqueue, loadQueue, decide, takeTask } = await import("../src/server/apply-queue.ts");
+  const { processNext } = await import("../src/server/apply-worker.ts");
+  const { sql } = await import("../src/server/pg.ts");
+  const { claimApplication, getSubmitRow, recoverStaleSubmissions } = await import("../src/server/submit-repo.ts");
+  await setMode("manual");
+  const id = await prepared();
+  await sql`UPDATE applications SET url='https://jobs.lever.co/fixture/ab12ff56-78ab-1234-5678-000000000001'
+    WHERE user_id=current_user_id() AND id=${id}`;
+  const f = fake({insp:{...basic,fields:[...basic.fields,{id:"cv",label:"Resume",kind:"file",required:true}]}});
+  await enqueue(id);
+  await repo.updateAgentControl({allPaused:true});
+  assert.equal(await processNext(f.automation),false);
+  assert.equal(f.calls.opened,0);
+  await repo.updateAgentControl({allPaused:false});
+  await processNext(f.automation);
+  const [expired] = await loadQueue();
+  await repo.putSetting("assisted_queue_v1",[{...expired,until:0}]);
+  assert.equal(await decide(id,expired.nonce,true),false);
+  await enqueue(id);
+  await processNext(f.automation);
+  const [fresh] = await loadQueue();
+  assert.ok(await decide(id,fresh.nonce,true));
+  const sending = await takeTask();
+  assert.equal(sending?.state,"sending");
+  assert.ok(await claimApplication(id,(await getSubmitRow(id))!.cvPath));
+  await recoverStaleSubmissions();
+  assert.equal(await status(id),"submitting");
+  await repo.putSetting("assisted_queue_v1",[{...sending,until:0}]);
+  assert.equal(await processNext(f.automation),false);
+  assert.equal(await status(id),"submitted_uncertain");
+  assert.equal(await enqueue(id),false);
+  assert.equal(f.calls.submitted,0);
+});

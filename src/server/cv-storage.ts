@@ -13,7 +13,7 @@ const directory = (userId: string) => {
 };
 const databaseStorage = () => process.env.CV_STORAGE === "postgres";
 
-async function storePdf(pdf: Buffer) {
+export async function storePdf(pdf: Buffer) {
   const user = await requireUserId();
   const filename = randomUUID() + ".pdf";
   if (databaseStorage()) {

@@ -318,6 +318,26 @@ test("portal journey from registration to an interview", { timeout: 90000 }, asy
     await page.getByText(/Recruiter follow-ups due/).click();
     await click("Mark followed up");
     await show(/Last contacted/);
+    // Only queue an inspection. No worker runs against the portal test database.
+    await page.goto("/jobs");
+    await page.getByText("Add a job manually").click();
+    await fill({url:"https://job-boards.greenhouse.io/fixture/jobs/123456", company:"Demo Company",
+      title:"Senior Full Stack Developer",location:"Stockholm",
+      description:"Full stack role with React, TypeScript and Node.js. 4+ years of experience."});
+    await click("Add and evaluate");
+    await show(/status: qualified/);
+    const assisted = page.locator("details").filter({has:page.getByText("Apply with AI",{exact:true})});
+    await assisted.locator("summary").click();
+    await assisted.locator("select").selectOption({index:1});
+    await click("Queue for review");
+    await page.waitForURL(/applications#app-\d+/);
+    await show(/Waiting for the worker to inspect/);
+    const attachment = page.getByText("Download application PDF").first();
+    const file = await page.request.get(await attachment.getAttribute("href"));
+    assert.equal(file.status(),200);
+    assert.equal((await file.body()).subarray(0,5).toString(),"%PDF-");
+    await click("Cancel request");
+    await show("Request form preview");
     await page.setViewportSize({ width: 390, height: 844 });
     const overflows = {};
     for (const path of Object.keys(screens)) {

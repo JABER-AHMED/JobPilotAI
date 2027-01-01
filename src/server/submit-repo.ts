@@ -104,6 +104,10 @@ export async function recoverStaleSubmissions(): Promise<number> {
   const res = await db`
     UPDATE applications SET status = 'submitted_uncertain', submitted_at = ${new Date().toISOString()}, status_reason = 'Interrupted while submitting; verify manually'
     WHERE user_id = current_user_id() AND status = 'submitting'
+      AND NOT EXISTS (SELECT FROM settings s CROSS JOIN LATERAL jsonb_array_elements(
+        CASE WHEN s.key='assisted_queue_v1' THEN s.value::jsonb ELSE '[]'::jsonb END
+      ) task WHERE s.user_id=current_user_id() AND task->>'state'='sending'
+        AND task->>'id'=applications.id::text AND (task->>'until')::bigint > ${Date.now()})
   `;
   return res.count;
 }

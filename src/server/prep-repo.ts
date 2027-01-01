@@ -82,8 +82,8 @@ function toApp(r: AppRow): ApplicationRecord {
   };
 }
 
-export async function listApplications(limit = 100): Promise<ApplicationRecord[]> {
-  const rows = await sql<AppRow[]>`SELECT * FROM applications WHERE user_id = current_user_id() ORDER BY id DESC LIMIT ${limit}`;
+export async function listApplications(limit = 100, pinned: number[] = []): Promise<ApplicationRecord[]> {
+  const rows = await sql<AppRow[]>`SELECT * FROM applications WHERE user_id = current_user_id() ORDER BY (id = ANY(${pinned}::bigint[])) DESC, id DESC LIMIT ${limit}`;
   return rows.map(toApp);
 }
 

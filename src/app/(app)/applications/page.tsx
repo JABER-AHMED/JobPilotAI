@@ -1,3 +1,8 @@
+import { applicationUrl } from "@/lib/automation/boards";
+import { queueView, workerOnline } from "@/server/apply-queue";
+import { requireUserId } from "@/server/pg";
+import { AssistedPanel } from "@/components/applications/assisted-panel";
+import { WorkerRefresh } from "@/components/applications/worker-refresh";
 import { InterviewPanel } from "@/components/applications/interview-panel";
 import { getAIProvider } from "@/server/ai";
 import { confirmAppliedAction, recordStageAction, selectApplicationCvAction } from "@/app/actions";
@@ -10,11 +15,33 @@ import { Badge, Button, EmptyState, PageHeader } from "@/components/ui";
 import { APPLICATION_STATUS_LABEL } from "@/lib/status";
 import { listApplications, listCvs } from "@/server/prep-repo";
 
-async function List() {
+async function List({searchParams}:PageProps<"/applications">) {
   await connection();
-  const [apps, history, cvs, settings, provider] = await Promise.all([listApplications(), listMilestones(), listCvs(), getAutomationSettings(), getAIProvider()]);
-  if (apps.length === 0) return <EmptyState title="No applications yet" description="Prepare qualified jobs to create applications." />;
+
+  const hosted = process.env.CV_STORAGE==="postgres";
+  const [tasks, online, account, params, history, cvs, settings, provider] = await Promise.all([
+    hosted ? queueView() : [], hosted && workerOnline(), requireUserId(), searchParams,
+    listMilestones(), listCvs(), getAutomationSettings(), getAIProvider(),
+  ]);
+  const apps = await listApplications(100,tasks.map(t=>t.id));
   return (
+    <>
+    {hosted && <section id="worker" className="mb-5 space-y-2 rounded-2xl border border-border bg-surface p-5 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-semibold">Assisted applications</h2>
+        <Badge tone={online ? "success" : "neutral"}>{online ? "Worker recently online" : "Worker offline"}</Badge>
+      </div>
+      <p>Queue supported jobs, check the exact PDF and answers, then approve each submission. You can still apply manually.</p>
+      <details>
+        <summary className="cursor-pointer font-medium text-primary">Connect your Mac worker</summary>
+        <p className="my-2">From the project directory on your trusted Mac with the restricted Neon configuration, run this command and leave it open.</p>
+        <code className="block break-all rounded-lg bg-surface-2 p-3">npm run worker -- {account}</code>
+      </details>
+      {params.apply==="check" && <p role="status">No new request added. Check the draft, pending requests and CV. The queue holds 30 requests.</p>}
+      {params.apply==="expired" && <p role="alert">This request changed or expired. Review its current status before continuing.</p>}
+      {tasks.some(t=>["queued","inspecting","approved","sending"].includes(t.state) && !t.expired) && <WorkerRefresh/>}
+    </section>}
+    {!apps.length && <EmptyState title="No applications yet" description="Prepare qualified jobs to create applications." />}
     <ul className="space-y-3">
       {apps.map((a) => (
         <li id={`app-${a.id}`} key={a.id} className="card-shadow rounded-2xl border border-border bg-surface p-5 target:ring-2 target:ring-primary">
@@ -34,6 +61,9 @@ async function List() {
               </Badge>
             </div>
           </div>
+          {hosted && a.cvVersion && <a className="mt-3 inline-block text-sm font-medium text-primary" href={`/api/applications/${a.id}/cv`}>Download application PDF ↓</a>}
+          {hosted && (a.status==="prepared" || (a.status==="submitting" && tasks.some(t=>t.id===a.id))) && applicationUrl(a.url) &&
+            <AssistedPanel id={a.id} task={tasks.find(t=>t.id===a.id)} online={online} />}
           {a.statusReason && <p className="mt-3 rounded-xl bg-warning/10 px-3 py-2 text-sm text-warning">{a.statusReason}</p>}
           {a.status === "applied" ? (
             <div className="mt-4 border-t border-border pt-4">
@@ -49,7 +79,7 @@ async function List() {
               </ol>
               <InterviewPanel id={a.id} ai={!!provider} />
             </div>
-          ) : a.status !== "submitting" && (
+          ) : a.status !== "submitting" && !tasks.some(t=>t.id===a.id && t.state!=="blocked" && a.status==="prepared") && (
             <div className="mt-4 flex flex-wrap items-start gap-4 text-sm">
               {(a.status === "prepared" || a.status === "awaiting_approval") && cvs.length > 0 && (
                 <form action={selectApplicationCvAction.bind(null, a.id)} className="flex flex-wrap gap-2">
@@ -78,14 +108,15 @@ async function List() {
         </li>
       ))}
     </ul>
+    </>
   );
 }
 
-export default function ApplicationsPage() {
+export default function ApplicationsPage(props:PageProps<"/applications">) {
   return (
     <>
       <PageHeader title="Applications" description="Review your CV, confirm submissions and track interviews through to an offer." actions={<PrepareButton />} />
-      <List />
+      <List {...props} />
     </>
   );
 }

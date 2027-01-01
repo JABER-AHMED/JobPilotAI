@@ -9,6 +9,7 @@
     "start": "next start",
     "lint": "eslint",
     "test": "node scripts/test.mjs",
+    "worker": "node --import tsx --conditions=react-server scripts/apply-worker.mts",
     "test:portal": "node scripts/test.mjs --portal",
     "ai:check": "node --env-file-if-exists=.env.local scripts/check-anthropic.mjs",
     "vercel:verify": "node scripts/vercel-runtime.mjs --verify",

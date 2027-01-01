@@ -23,6 +23,7 @@ Before starting this version, back up your database and verify the target of `DA
 - Create a master document in **CV Builder**. Include existing achievements and projects. You can also upload a PDF up to 5 MB in **Settings → CVs** for attachment. Uploaded PDFs are not editable master documents.
 - In **Jobs**, run discovery or add a listing manually. Search by company, location or skill, save interesting jobs and open the score explanation. **Preview score changes** checks eligible listings against saved preferences. Saving the profile or automation settings refreshes them automatically.
 - Pick a base CV and choose **Tailor a copy**. JobPilot reorders existing skills, bullets and projects. Review the copy, then select **Use for applications** to publish a PDF.
+- For supported direct Lever and Greenhouse forms, use [Apply with AI](docs/ASSISTED_APPLY.md). Your Mac inspects the form and waits for your approval before filling and sending.
 - In **Applications**, prepare qualified jobs, choose the published version and check the cover letter. Apply directly with the employer and use **Already applied?** to confirm. This records the submission without sending anything.
 - Log recruitment stages as you progress. The dashboard counts each confirmed application once. The interview rate uses recorded screening, technical or final interviews divided by confirmed applications. Uncertain submissions are excluded until verified. Open **Insights** to compare conversion by job source, submission month, match score and CV version.
 

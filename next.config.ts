@@ -11,6 +11,7 @@ const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
     // Playwright resolves this registry dynamically, outside Next's static trace.
     "/*": ["./node_modules/playwright-core/browsers.json"],
+    "/jobs": ["./node_modules/@sparticuz/chromium/bin/**"],
     "/api/cv/*/pdf": ["./node_modules/@sparticuz/chromium/bin/**"],
     "/cv-builder/*": ["./node_modules/@sparticuz/chromium/bin/**"],
   },

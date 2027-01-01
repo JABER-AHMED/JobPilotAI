@@ -4,7 +4,7 @@
 
 Start at `/demo` to try matching, CV edits and interview questions with fictional examples. For a personal check, sign in with the account you used before the migration. A new account starts empty. If your old jobs or applications are missing, check the sign-in email before importing anything again.
 
-**On Vercel, you send applications yourself.** JobPilot discovers jobs, prepares materials and records progress. You can complete the following checks with paid AI off. The local installation and browser submission instructions later in this guide are for self-hosting.
+**Manual application is the default.** For supported direct Lever and Greenhouse listings, [connect your Mac worker](ASSISTED_APPLY.md) to review and submit through JobPilot. JobPilot discovers jobs, prepares materials and records progress. You can complete the following checks with paid AI off. The local installation and browser submission instructions later in this guide are for self-hosting.
 
 ### Test one role you would actually apply for
 

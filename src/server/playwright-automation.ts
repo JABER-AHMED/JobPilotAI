@@ -1,5 +1,6 @@
 import "server-only";
 import type { Browser, Page } from "playwright-core";
+import { applicationUrl } from "@/lib/automation/boards";
 import { checkUrl } from "@/lib/automation/url-guard";
 import {
   AutomationError,
@@ -28,6 +29,7 @@ const scanPage = (): Scan => {
       if (l) t = l.textContent ?? "";
     }
     if (!t && el.tagName !== "SELECT" && el.tagName !== "TEXTAREA") t = el.closest("label")?.textContent ?? "";
+    if (!t) t = el.closest(".application-question")?.querySelector(".application-label")?.textContent ?? "";
     if (!t) t = el.getAttribute("aria-label") ?? "";
     if (!t) {
       const by = el.getAttribute("aria-labelledby");
@@ -55,7 +57,8 @@ const scanPage = (): Scan => {
     const type = (el.type || "").toLowerCase();
     if (["hidden", "submit", "button", "reset", "image"].includes(type)) return;
     if (type !== "file" && !visible(el)) return;
-    const required = el.required || el.getAttribute("aria-required") === "true";
+    const required = el.required || el.getAttribute("aria-required") === "true" ||
+      !!el.closest(".application-question")?.querySelector(".required") || !!el.labels?.[0]?.textContent?.includes("*");
     if (type === "radio") {
       let idx = radioGroups.get(el.name);
       if (idx === undefined) {
@@ -104,8 +107,31 @@ const wrap = async <T>(fn: () => Promise<T>): Promise<T> => {
   }
 };
 
-class PlaywrightSession implements ApplicationSession {
-  constructor(private browser: Browser, private page: Page, private status: number) {}
+export class PlaywrightSession implements ApplicationSession {
+  constructor(private browser: Browser, private page: Page, private status: number, private destination?:string) {}
+
+  private reviewedFields?: string;
+
+  private async checkForm() {
+    if (!this.destination) return;
+    if (this.status >= 400 || applicationUrl(this.page.url()) !== this.destination) {
+      throw new AutomationError("The employer redirected or closed the posting.",false);
+    }
+    const valid = await this.page.evaluate(() => {
+      const buttons = Array.from(document.querySelectorAll<HTMLButtonElement | HTMLInputElement>(
+        'button[type=submit],input[type=submit],button:not([type])'
+      )).filter(el=>el.getClientRects().length && /^(submit( application)?|apply( now)?|send application)$/i.test((el.innerText || el.value || "").trim()));
+      const button = buttons[0];
+      const form = button?.form;
+      if (buttons.length !== 1 || !form || new URL(button.getAttribute("formaction") || form.action,location.href).origin !== location.origin) return false;
+      const fields = document.querySelectorAll<HTMLInputElement>("[data-jp-id],[data-jp-group]");
+      if (!fields.length || Array.from(fields).some(el=>el.form!==form)) return false;
+      if (form.querySelector('input[type="checkbox"]:checked, input[type="password"]') || form.target && form.target !== "_self") return false;
+      button.dataset.jpSubmit = "verified";
+      return true;
+    });
+    if (!valid) throw new AutomationError("Expected a single application form and submit button.",false);
+  }
 
   async inspect(): Promise<Inspection> {
     return wrap(async () => {
@@ -116,6 +142,12 @@ class PlaywrightSession implements ApplicationSession {
       if (this.status === 403 || this.status === 429) blockers.push({ type: "blocked", detail: `HTTP ${this.status}` });
       if (scan.fields.length === 0) blockers.push({ type: "unusual", detail: "No application form found" });
       else if (!scan.hasSubmit) blockers.push({ type: "unusual", detail: scan.hasNext ? "Multi-step application is not supported" : "No submit button found" });
+      if (!blockers.length && this.destination) {
+        await this.checkForm();
+        const fields = JSON.stringify(scan.fields);
+        if (this.reviewedFields && fields !== this.reviewedFields) throw new AutomationError("Form fields changed.",false);
+        this.reviewedFields = fields;
+      }
       return { title: scan.title, blockers, fields: scan.fields, hasSubmit: scan.hasSubmit };
     });
   }
@@ -150,6 +182,13 @@ class PlaywrightSession implements ApplicationSession {
 
   async submit(): Promise<void> {
     return wrap(async () => {
+      if (this.destination) {
+        const scan = await this.inspect();
+        if (scan.blockers.length) throw new AutomationError("Form needs review before submission.",false);
+        await this.page.locator('[data-jp-submit="verified"]').click({timeout:10000});
+        await this.page.waitForLoadState("networkidle", { timeout: 10000 }).catch(() => undefined);
+        return;
+      }
       let btn = this.page.locator("button[type=submit], input[type=submit]").first();
       if ((await btn.count()) === 0) btn = this.page.locator("button").filter({ hasText: /submit|apply|send/i }).first();
       await btn.click({ timeout: 10000 });
@@ -168,8 +207,11 @@ class PlaywrightSession implements ApplicationSession {
 
 /** Playwright-backed provider. Honest by design: default user agent, no stealth, no CAPTCHA/login handling. */
 export class PlaywrightAutomation implements BrowserAutomation {
+  constructor(private readonly assisted = false) {}
   async open(url: string): Promise<ApplicationSession> {
-    const allowPrivate = process.env.JOBPILOT_ALLOW_PRIVATE_URLS === "1";
+    const destination = this.assisted ? applicationUrl(url) : undefined;
+    if (this.assisted && !destination) throw new AutomationError("Unsupported employer URL",false);
+    const allowPrivate = !this.assisted && process.env.JOBPILOT_ALLOW_PRIVATE_URLS === "1";
     const bad = checkUrl(url, allowPrivate);
     if (bad) throw new AutomationError(`Unsafe URL: ${bad}`, false);
     return wrap(async () => {
@@ -180,12 +222,23 @@ export class PlaywrightAutomation implements BrowserAutomation {
         // SSRF defence for redirects and sub-requests (literal hosts only).
         await context.route("**/*", (route) => {
           const u = route.request().url();
+          if (destination && !/^(data|blob|about):/.test(u)) {
+            const target = new URL(u);
+            const origin = new URL(destination);
+            // Do not let a posting turn the local worker into an arbitrary URL client.
+            const domain = origin.hostname.endsWith(".lever.co") ? ".lever.co" : ".greenhouse.io";
+            if (target.protocol !== "https:" || target.port || !target.hostname.endsWith(domain) ||
+                (route.request().isNavigationRequest() && target.origin !== origin.origin)) return route.abort("blockedbyclient");
+          }
           return /^(data|blob|about):/.test(u) || !checkUrl(u, allowPrivate) ? route.continue() : route.abort("blockedbyclient");
         });
         const page = await context.newPage();
         page.setDefaultTimeout(15000);
         const resp = await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30000 });
-        return new PlaywrightSession(browser, page, resp?.status() ?? 0);
+        if (destination) {
+          await page.locator("form input").first().waitFor({state:"attached",timeout:8000}).catch(()=>undefined);
+        }
+        return new PlaywrightSession(browser, page, resp?.status() ?? 0, destination ?? undefined);
       } catch (e) {
         await browser.close().catch(() => undefined);
         throw e;

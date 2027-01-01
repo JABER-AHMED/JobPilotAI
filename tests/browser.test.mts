@@ -105,3 +105,69 @@ test("real browser: unreachable page → review, not submitted", { timeout: 9000
   );
   assert.notEqual(r, "opened");
 });
+
+test("assisted worker inspects a hosted fixture without filling, then sends one reviewed application", {timeout:90000}, async()=>{
+  const { chromium } = await import("playwright-core");
+  const { PlaywrightSession } = await import("../src/server/playwright-automation.ts");
+  const { processNext } = await import("../src/server/apply-worker.ts");
+  const { enqueue, decide, loadQueue } = await import("../src/server/apply-queue.ts");
+  const { sql, withUser } = await import("../src/server/pg.ts");
+  const { newAccount } = await import("./account.mts");
+  await repo.saveAutomationSettings({...await repo.getAutomationSettings(),mode:"manual"});
+  const id = await prepared("/check-worker","Fixture Systems");
+  assert.equal(await enqueue(id),false);
+  const target = "https://job-boards.greenhouse.io/fixture/jobs/123456";
+  await sql`UPDATE applications SET url=${target} WHERE user_id=current_user_id() AND id=${id}`;
+  let form = FORM;
+  let fills = 0, sends = 0;
+  const automation = {
+    async open(url:string) {
+      assert.equal(url,target);
+      const browser = await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_PATH || undefined});
+      const page = await browser.newPage({serviceWorkers:"block"});
+      // Fulfil every request in memory. The browser never reaches a job board.
+      await page.route("**/*",route=>{
+        const submit = route.request().method()==="POST";
+        if (submit) sends++;
+        return route.fulfill({contentType:"text/html",body:submit ? "<body>Thank you for applying!</body>" : form});
+      });
+      await page.goto(url);
+      const session = new PlaywrightSession(browser,page,200,target);
+      const apply = session.apply.bind(session);
+      session.apply = async actions=>{ fills++; await apply(actions); };
+      return session;
+    },
+  };
+  assert.equal(await enqueue(id),true);
+  assert.equal(await enqueue(id),false);
+  await processNext(automation);
+  const [first] = await loadQueue();
+  assert.equal(first.state,"ready", first.reason);
+  assert.ok(first.preview?.fields.some(f=>f.value==="ann@example.com"));
+  assert.ok(!JSON.stringify(first).includes(cvFile));
+  await withUser(await newAccount(),async()=>assert.equal(await decide(id,first.nonce,true),false));
+  assert.equal(await decide(id,first.nonce,false),true);
+  assert.equal(await decide(id,first.nonce,true),false);
+  assert.equal(await processNext(automation),false);
+  assert.deepEqual([fills,sends],[0,0]);
+
+  await enqueue(id);
+  await processNext(automation);
+  const [second] = await loadQueue();
+  assert.equal(await decide(id,second.nonce,true),true);
+  form = FORM.replace("Phone","Mobile");
+  await processNext(automation);
+  assert.deepEqual([fills,sends],[0,0]);
+  assert.equal((await loadQueue())[0].state,"blocked");
+  assert.equal(await status(id),"prepared");
+  await enqueue(id);
+  await processNext(automation);
+  const [ready] = await loadQueue();
+  assert.equal(await decide(id,ready.nonce,true),true);
+  assert.equal(await decide(id,ready.nonce,true),false);
+  await Promise.all([processNext(automation),processNext(automation)]);
+  assert.equal(await status(id),"applied");
+  assert.deepEqual([fills,sends],[1,1]);
+  assert.equal(await enqueue(id),false);
+  assert.equal((await loadQueue()).length,0);
+});

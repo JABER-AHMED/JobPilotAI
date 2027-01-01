@@ -104,14 +104,14 @@ export async function getUsage() {
 
 export type SubmissionGate = { allowed: true } | { allowed: false; reason: string };
 
-export async function checkSubmissionGate(opts: { approved?: boolean } = {}): Promise<SubmissionGate> {
+export async function checkSubmissionGate(opts: { approved?: boolean; reviewedWorker?: boolean } = {}): Promise<SubmissionGate> {
   const control = await getAgentControl();
   const settings = await getAutomationSettings();
   const usage = await getUsage();
   if (control.allPaused) return { allowed: false, reason: "All applications are paused" };
   if (control.status === "paused") return { allowed: false, reason: "Agent is paused" };
   if (control.cancelRequested) return { allowed: false, reason: "Current run was cancelled" };
-  if (settings.mode === "manual") return { allowed: false, reason: "Automation mode is manual" };
+  if (settings.mode === "manual" && !opts.reviewedWorker) return { allowed: false, reason: "Automation mode is manual" };
   if (settings.mode === "approval" && !opts.approved) return { allowed: false, reason: "Approval mode: waiting for your approval" };
   if (usage.today >= settings.maxPerDay) return { allowed: false, reason: "Daily application limit reached" };
   if (usage.week >= settings.maxPerWeek) return { allowed: false, reason: "Weekly application limit reached" };

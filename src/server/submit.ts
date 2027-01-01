@@ -1,9 +1,10 @@
 import "server-only";
+import { verifiedApproval, previewOf } from "./apply-queue";
 import { resolveCvPdf } from "./cv-storage";
 import type { AIProvider } from "@/lib/ai/provider";
 import { checkUrl } from "@/lib/automation/url-guard";
 import { planApplication } from "@/lib/automation/plan";
-import { AutomationError, type ApplicationSession, type BrowserAutomation } from "@/lib/automation/types";
+import { AutomationError, type ApplicationSession, type Inspection, type BrowserAutomation } from "@/lib/automation/types";
 import { verifyOutcome } from "@/lib/automation/verify";
 import { dedupeKey, normalizeUrl, splitList } from "@/lib/engine/normalize";
 import { scoreJob } from "@/lib/engine/scoring";
@@ -34,13 +35,26 @@ async function isDuplicate(app: SubmitRow): Promise<boolean> {
   return sent.some((s) => normalizeUrl(s.url) === url || dedupeKey(s.company, s.title) === key);
 }
 
+export async function inspectPlan(app: SubmitRow, inspection:Inspection, cvPath:string | null, ai:AIProvider | null = null) {
+  const profile = await getApplicationProfile();
+  const plan = await planApplication({
+    fields:inspection.fields, profile, library:(await listAnswers()).filter(a=>a.approved),
+    ai, job:{title:app.title,company:app.company}, cvPath, coverLetter:app.coverLetter,
+  });
+  const verdict = validateApplication({
+    profile, job:{title:app.title,company:app.company}, hasCv:!!app.cvPath, cvFileExists:!!cvPath,
+    coverLetter:app.coverLetter || null, questions:plan.questions, answers:plan.answers,
+  });
+  return { actions:plan.actions, problems:[...plan.problems,...verdict.problems] };
+}
+
 /**
  * The privileged operation. Re-checks every rule immediately before clicking submit, claims the application
  * atomically, and never resubmits: any doubt after the click is recorded as "verification uncertain".
  */
 export async function submitApplication(
   id: number,
-  ctx: { automation: BrowserAutomation; approved?: boolean; ai?: AIProvider | null; runId?: string },
+  ctx: { automation: BrowserAutomation; approved?: boolean; ai?: AIProvider | null; runId?: string; workerNonce?:string },
 ): Promise<SubmitResult> {
   const app = await getSubmitRow(id);
   if (!app) throw new Error(`Application ${id} not found`);
@@ -58,7 +72,10 @@ export async function submitApplication(
 
   if (!canTransition(app.status, "submitting")) return result("claimed", `Status is ${app.status}`);
 
-  const gate = await checkSubmissionGate({ approved: ctx.approved });
+  const review = ctx.workerNonce ? await verifiedApproval(id,ctx.workerNonce) : null;
+  if (ctx.workerNonce && !review) return result("blocked","Approval expired. Review again.");
+  const permission = { approved: !!review || ctx.approved, reviewedWorker: !!review };
+  const gate = await checkSubmissionGate(permission);
   if (!gate.allowed) {
     await log("Submission blocked", gate.reason);
     return result("blocked", gate.reason);
@@ -96,38 +113,40 @@ export async function submitApplication(
   let session: ApplicationSession | null = null;
   let clicked = false;
   try {
-    session = await ctx.automation.open(app.url);
+    session = await ctx.automation.open(review?.destination ?? app.url);
     const inspection = await session.inspect();
     await log("Opened application", inspection.title);
     if (inspection.blockers.length) return toReview(inspection.blockers.map((b) => `${BLOCKER_REASON[b.type]}: ${b.detail}`));
 
     const cvPath = await resolveCvPdf(app.cvPath);
-    const plan = await planApplication({
-      fields: inspection.fields,
-      profile,
-      library: (await listAnswers()).filter((a) => a.approved),
-      ai: ctx.ai ?? null,
-      job: { title: app.title, company: app.company },
-      cvPath,
-      coverLetter: app.coverLetter,
-    });
-    const verdict = validateApplication({
-      profile,
-      job: { title: app.title, company: app.company },
-      hasCv: !!app.cvPath,
-      cvFileExists: !!cvPath,
-      coverLetter: app.coverLetter || null,
-      questions: plan.questions,
-      answers: plan.answers,
-    });
-    const problems = [...plan.problems, ...verdict.problems];
+    const plan = await inspectPlan(app,inspection,cvPath,ctx.ai);
+    const problems = plan.problems;
+    if (review && (previewOf(app,inspection,plan.actions).fingerprint !== review.fingerprint ||
+        !(await verifiedApproval(id,ctx.workerNonce!)))) {
+      await setApplicationStatus(id,"prepared","Form, answers or CV changed. Review a new preview.");
+      return result("blocked","Details changed since approval. Request a new preview.");
+    }
     if (problems.length) return toReview(problems);
     await log("Validation passed", `${plan.actions.length} fields`);
 
+    if (review && verifyOutcome((await session.readPage()).text).status === "confirmed") {
+      return toReview(["The page already contains a confirmation. Verify your application history."]);
+    }
     await session.apply(plan.actions);
+    if (review) {
+      const current = await session.inspect();
+      if (current.blockers.length || !current.hasSubmit ||
+          previewOf(app,current,plan.actions).fingerprint !== review.fingerprint) {
+        return toReview(["Application form changed while filling. Verify with the employer."]);
+      }
+    }
     await log("Filled application");
 
-    const final = await checkSubmissionGate({ approved: ctx.approved });
+    const final = await checkSubmissionGate(permission);
+    if (review && (!(await verifiedApproval(id,ctx.workerNonce!)) ||
+        (await getSubmitRow(id))?.status !== "submitting" || await isDuplicate(app))) {
+      return toReview(["The approval, status or submission history changed. Check before sending."]);
+    }
     if (!final.allowed) {
       await setApplicationStatus(id, "prepared", `Not submitted: ${final.reason}`);
       await log("Submission blocked before click", final.reason);
@@ -157,7 +176,7 @@ export async function submitApplication(
       return result("uncertain", message);
     }
     if (e instanceof AutomationError && e.retryable && app.attempts + 1 < MAX_ATTEMPTS) {
-      await setApplicationStatus(id, "prepared", `Temporary error, will retry: ${message}`);
+      await setApplicationStatus(id, "prepared", review ? "Browser interrupted. Request a new preview." : `Temporary error, will retry: ${message}`);
       await log("Temporary automation error", message);
       return result("retry", message);
     }

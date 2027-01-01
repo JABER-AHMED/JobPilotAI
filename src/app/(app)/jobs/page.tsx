@@ -24,6 +24,10 @@ async function Jobs({ searchParams }: PageProps<"/jobs">) {
   });
   return (
     <section className="space-y-4">
+      {value("apply")==="pdf" && <p role="alert" className="text-warning">Could not create the PDF. Try a published CV instead.</p>}
+      {process.env.CV_STORAGE==="postgres" && <p className="text-sm text-muted">
+        Apply with AI is available for qualified direct Lever and Greenhouse listings. <Link className="font-semibold text-primary" href="/applications#worker">Set up your Mac worker →</Link>
+      </p>}
       <div className="flex items-center justify-between gap-3">
         <nav className="flex flex-wrap gap-3 text-sm font-semibold" aria-label="Job collections">
           <Link className={!saved && !recommended ? "text-primary" : "text-muted"} href={href(1, false, false,"")}>All jobs</Link>

@@ -2,6 +2,8 @@
 
 One Next.js project serves the website, server actions and API routes. Neon stores the account data and private PDFs. The personal deployment needs no Render service or VPS. Monitor [Vercel Hobby usage](https://vercel.com/docs/plans/hobby) and [Neon usage](https://neon.com/docs/introduction/plans). A public portfolio demo can run without any AI API calls.
 
+For optional [Apply with AI](ASSISTED_APPLY.md), keep browser submission disabled on Vercel. The web app queues requests in Neon. A local Mac worker fills supported forms only after you approve a specific preview.
+
 ## 1. Prepare private configuration
 
 If `.env.vercel.local` already exists, run `npm run vercel:verify` and skip creation. Keep the file private and out of Git. The verifier checks the restricted login, row security and visibility without an account context. A successful response does not test your password or every CV attachment.

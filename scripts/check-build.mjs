@@ -16,7 +16,7 @@ function checkChunks(trace, files) {
 }
 
 // Local CVs and credentials must never become deployment assets.
-const required = new Set(["api/cv/[id]/pdf/route", "(app)/cv-builder/[id]/page"]);
+const required = new Set(["(app)/jobs/page","api/cv/[id]/pdf/route", "(app)/cv-builder/[id]/page"]);
 for (const trace of globSync(".next/**/*.nft.json")) {
   const files = JSON.parse(readFileSync(trace,"utf8")).files.map(file =>
     relative(process.cwd(),resolve(dirname(trace),file)).replaceAll("\\","/"));

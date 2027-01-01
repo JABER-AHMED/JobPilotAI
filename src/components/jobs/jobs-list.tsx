@@ -1,3 +1,5 @@
+import { applicationUrl } from "@/lib/automation/boards";
+import { startAssisted } from "@/app/assisted";
 import { getAIProvider } from "@/server/ai";
 import { MatchPanel } from "./match-panel";
 import Link from "next/link";
@@ -59,6 +61,24 @@ export async function JobsList({ jobs, docs, minScore }: { jobs: (JobRecord & { 
               </form>
             ) : <Link className="text-sm font-medium text-primary" href="/cv-builder">Create a base CV →</Link>}
           </div>
+          {process.env.CV_STORAGE==="postgres" && j.status==="qualified" && !j.dismissed && applicationUrl(j.url) &&
+            <details className="mt-3 rounded-xl border border-primary/30 bg-surface-2 p-4 text-sm">
+              <summary className="cursor-pointer font-semibold text-primary">Apply with AI</summary>
+              <form action={startAssisted.bind(null,j.id)} className="mt-3 space-y-3">
+                <p>Your Mac worker will inspect this form. You review the answers and approve before it fills or sends anything.
+                  Existing drafts keep their CV and letter.</p>
+                <label className="block">CV for a new draft
+                  <select name="doc" className="mt-1 block w-full min-w-0 rounded-lg border border-border bg-surface p-2">
+                    <option value="">Best matching published CV</option>
+                    {docs.map(doc=><option key={doc.id} value={doc.id}>Tailor a copy of {doc.name}</option>)}
+                  </select>
+                </label>
+                {ai ? <label className="flex items-start gap-2"><input type="checkbox" name="draft" className="mt-1" />
+                  Use Anthropic for a new cover letter. Sends profile excerpts and job details. Counts toward your AI limit.</label> :
+                  <p>Local matching and a template letter are available. Enable Anthropic in Settings for AI drafting.</p>}
+                <Button type="submit" variant="primary">Queue for review</Button>
+              </form>
+            </details>}
           {j.dismissed && <p className="mt-3 text-xs text-muted">Hidden from For you and bulk preparation. Restore to reconsider this job.</p>}
           {!!j.adjustment && <p className="mt-3 text-xs text-muted">
             Ranked {j.adjustment > 0 ? "higher" : "lower"} based on your feedback and interview history for this title. Match score unchanged.

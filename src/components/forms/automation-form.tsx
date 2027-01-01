@@ -24,7 +24,7 @@ export function AutomationForm({ initial, hosted }: { initial: AutomationSetting
       <Card title="Automation mode">
         <Field label="Mode" name="mode" error={err("mode")}>
           <select id="mode" name="mode" defaultValue={initial.mode} className={inputClass}>
-            <option value="manual">Manual — prepare only, never submit</option>
+            <option value="manual">{hosted ? "Manual — scheduled runs only discover jobs" : "Manual — prepare only, never submit"}</option>
             {!hosted && <option value="approval">Approval — ask before submitting</option>}
             {!hosted && <option value="autonomous">Autonomous — submit qualifying applications</option>}
           </select>
@@ -76,7 +76,7 @@ export function AutomationForm({ initial, hosted }: { initial: AutomationSetting
           </label>
           {hosted ? <>
             <input type="hidden" name="scheduleTime" value={initial.scheduleTime} />
-            <p className="text-sm text-muted">Daily discovery runs during the 08:00 UTC hour if enabled by the host for your account. Applications stay manual.</p>
+            <p className="text-sm text-muted">Daily discovery runs during the 08:00 UTC hour if enabled by the host for your account. The optional Mac worker requires separate approval for every submission.</p>
           </> : <Field label="Start time" name="scheduleTime" error={err("scheduleTime")}>
             <input id="scheduleTime" name="scheduleTime" type="time" defaultValue={initial.scheduleTime} className={inputClass} />
           </Field>}
