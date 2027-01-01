@@ -1,8 +1,8 @@
 import { test, newAccount } from "./account.mts";
 import assert from "node:assert/strict";
-import { aiSummary, clearAiCache, getAIProvider, metered } from "../src/server/ai.ts";
+import { aiSummary, clearAiCache, getAIProvider, metered, setAiLimit } from "../src/server/ai.ts";
 import { getSetting, putSetting } from "../src/server/repo.ts";
-import { withUser } from "../src/server/pg.ts";
+import { requireUserId, withUser } from "../src/server/pg.ts";
 import type { AIProvider, AIRequest } from "../src/lib/ai/provider.ts";
 
 const model = "claude-haiku-5-5";
@@ -12,10 +12,10 @@ const fake:AIProvider = { name:"fake", async generate(r) {
     usage:{input_tokens:100,output_tokens:20}};
 }};
 
-test("a key alone never enables paid requests", () => {
+test("a key alone never enables paid requests", async () => {
   process.env.ANTHROPIC_API_KEY = "test-only";
   process.env.ANTHROPIC_MODEL = model;
-  assert.equal(getAIProvider(),null);
+  assert.equal(await getAIProvider(),null);
 });
 
 test("account cache reuses validated results and respects prompt and user boundaries", async () => {
@@ -58,5 +58,56 @@ test("failed requests consume one slot but do not cache partial output", async (
     await assert.rejects(ai.generate(req),/unavailable/);
     await assert.rejects(ai.generate(req),/limit/);
     assert.equal((await aiSummary()).completed,0);
+    assert.equal((await aiSummary()).reserved,req.maxTokens);
+  });
+});
+
+test("host access and account consent both gate paid features without a provider call", async () => {
+  const account = await newAccount();
+  const original = { ...process.env };
+  try {
+    Object.assign(process.env, { AI_ENABLED:"true", AI_ACCOUNT_ID:account, ANTHROPIC_API_KEY:"fake",
+      ANTHROPIC_MODEL:model, AI_DAILY_LIMIT:"4" });
+    assert.notEqual(await requireUserId(), account);
+    assert.equal(await setAiLimit(1),false);
+    assert.equal(await getAIProvider(),null);
+    await withUser(account,async()=>{
+      assert.equal(await getAIProvider(),null);
+      assert.equal(await setAiLimit(5),false);
+      assert.equal(await setAiLimit(2),true);
+      assert.equal((await aiSummary()).limit,2);
+      assert.equal((await getAIProvider())?.name,"anthropic");
+      await setAiLimit(0);
+      assert.equal(await getAIProvider(),null);
+    });
+  } finally { process.env = original; }
+});
+
+test("output budget releases unused capacity", async () => {
+  await withUser(await newAccount(), async()=>{
+    const ai = metered(fake,model,10,120);
+    await ai.generate(req);
+    await ai.generate(req);
+    await assert.rejects(ai.generate(req),/output limit/);
+    const u = await aiSummary();
+    assert.deepEqual([u.output,u.reserved,u.attempts],[40,0,2]);
+  });
+});
+
+test("a concurrent request cannot borrow a pending response's token allowance", async () => {
+  await withUser(await newAccount(), async()=>{
+    const started = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const ai = metered({...fake,async generate(r) {
+      started.resolve();
+      await gate.promise;
+      return fake.generate(r);
+    }},model,10,120);
+    const first = ai.generate(req);
+    await started.promise;
+    try {
+      await assert.rejects(ai.generate(req),/output limit/);
+    } finally { gate.resolve(); await first; }
+    assert.equal((await aiSummary()).reserved,0);
   });
 });

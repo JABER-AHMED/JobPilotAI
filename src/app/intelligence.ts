@@ -13,7 +13,7 @@ export async function analyzeJobAction(jobId: number, docId: number, useAI: bool
   if (!Number.isSafeInteger(jobId) || !Number.isSafeInteger(docId)) return null;
   const [job, cv, profile] = await Promise.all([getJobById(jobId), docId ? getCvDoc(docId) : null, getApplicationProfile()]);
   if (!job || (docId && !cv)) return null;
-  return analyzeMatch(job.description ?? "", profile, cv?.data, useAI === true ? getAIProvider() : null);
+  return analyzeMatch(job.description ?? "", profile, cv?.data, useAI === true ? await getAIProvider() : null);
 }
 
 
@@ -21,7 +21,7 @@ export async function rewriteAction(jobId: number, id: number, useAI: boolean) {
   if (!Number.isSafeInteger(jobId) || !Number.isSafeInteger(id)) return null;
   const [job, doc] = await Promise.all([getJobById(jobId), getCvDoc(id)]);
   if (!job || !doc) return null;
-  return suggestEdits(doc.data, job.description ?? "", useAI === true ? getAIProvider() : null);
+  return suggestEdits(doc.data, job.description ?? "", useAI === true ? await getAIProvider() : null);
 }
 
 export async function interviewAction(id: number, useAI: boolean) {
@@ -33,5 +33,5 @@ export async function interviewAction(id: number, useAI: boolean) {
   if (!app?.description || !app.snapshot) return null;
   const profile = await getApplicationProfile();
   const cv = app.snapshot.split(/\r?\n/).filter(line => !profile.fullName || !line.toLowerCase().includes(profile.fullName.toLowerCase())).join("\n");
-  return prepareInterview(app.description, cv, useAI === true ? getAIProvider() : null);
+  return prepareInterview(app.description, cv, useAI === true ? await getAIProvider() : null);
 }

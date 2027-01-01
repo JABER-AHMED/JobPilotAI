@@ -54,7 +54,7 @@ The test harness creates its own temporary PostgreSQL cluster on loopback. Run i
 ## Operating boundaries
 
 - `ENABLE_BROWSER_SUBMISSION` must equal `true` for live browser submission. Leave it off unless you have checked the destination and are comfortable with the workflow. Only simple single-page forms are supported. Live employer submission is unverified.
-- AI requests require `AI_ENABLED=true`, `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL`. Automatic drafting additionally requires `AI_AUTO_DRAFTS=true`. The default uses local tools. Matching rules and output checks can miss requirements or factual errors. Review before sending.
+- AI requests require `AI_ENABLED=true`, `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL`. Set `AI_ACCOUNT_ID` for Vercel or public signup, then opt in under **Settings → AI usage** with a positive daily request limit. See [AI activation](docs/VERCEL.md#4-optional-anthropic-access). Automatic drafting additionally requires `AI_AUTO_DRAFTS=true`. The default uses local tools. Matching rules and output checks can miss requirements or factual errors. Review before sending.
 - Set `DISABLE_SCHEDULER=true` to stop scheduled runs and built-in backups. Use one scheduler instance. `JOBPILOT_ALLOW_PRIVATE_URLS` is for isolated fixtures only.
 - Development defaults to open registration. Production defaults to invitations. Issue a private, email-specific code with `npm run invite -- candidate@example.org` using an operator database connection. Keep deployments private until the [remaining work](TECHNICAL_DEBT.md) is addressed.
 

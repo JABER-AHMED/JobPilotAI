@@ -3,7 +3,7 @@ import { connection } from "next/server";
 import { Button, EmptyState, PageHeader } from "@/components/ui";
 import { conversionReport, periods, type ConversionRow } from "@/server/recruitment";
 
-type Props = { searchParams: Promise<{days?:string; source?:string}> };
+type Props = { searchParams: Promise<{days?:string; source?:string; role?:string}> };
 const panel = "min-w-0 rounded-2xl border border-border bg-surface p-5 card-shadow";
 const field = "mt-1 block w-full min-w-0 rounded-xl border border-border bg-surface px-3 py-2.5 text-sm";
 const labels: Record<string,string> = {
@@ -36,10 +36,10 @@ async function Report({searchParams}:Props) {
   await connection();
   const params = await searchParams;
   const days = periods.find(n => String(n) === params.days) ?? 0;
-  const report = await conversionReport(days,params.source ?? "");
+  const report = await conversionReport(days,params.source ?? "",new Date(),params.role ?? "");
   const {total} = report;
   return <div className="space-y-5">
-    <form className={panel + " grid items-end gap-3 sm:grid-cols-[1fr_1fr_auto_auto]"} action="/insights">
+    <form className={panel + " grid items-end gap-3 sm:grid-cols-2 xl:grid-cols-[1fr_1fr_1fr_auto_auto]"} action="/insights">
       <label className="min-w-0 text-sm font-medium">Submitted
         <select name="days" className={field} defaultValue={days}>
           {periods.map(n => <option key={n} value={n}>{n ? "Last " + n + " days" : "All time"}</option>)}
@@ -49,6 +49,12 @@ async function Report({searchParams}:Props) {
         <select name="source" className={field} defaultValue={report.selected}>
           <option value="">All sources</option>
           {report.available.map(s => <option key={s} value={s}>{labels[s] ?? s}</option>)}
+        </select>
+      </label>
+      <label className="min-w-0 text-sm font-medium">Job title
+        <select name="role" className={field + " w-full"} defaultValue={report.selectedRole}>
+          <option value="">All job titles</option>
+          {report.roles.map(role => <option key={role} value={role}>{role}</option>)}
         </select>
       </label>
       <Button type="submit" variant="primary">Apply filters</Button>
@@ -67,6 +73,7 @@ async function Report({searchParams}:Props) {
         <Breakdown title="Match score at preparation" rows={report.scores} />
         <Breakdown title="Submission month" rows={report.months} />
         <Breakdown title="CV version" rows={report.cvs} />
+        <Breakdown title="Job title" rows={report.titles} />
       </div>
       <p className="text-xs text-muted">Dates use Stockholm time. Recent submissions have had less time to receive a reply. Groups under five applications are marked for caution. Results depend on the stages you record.</p>
     </>}

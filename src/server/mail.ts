@@ -2,6 +2,7 @@ import "server-only";
 import { createHash, randomBytes } from "node:crypto";
 import { EncryptJWT, jwtDecrypt } from "jose";
 import { z } from "zod";
+import { stages } from "./recruitment";
 
 export const providers = ["gmail","outlook"] as const;
 type Provider = typeof providers[number];
@@ -27,17 +28,21 @@ function key() {
   return createHash("sha256").update("mail:v1:" + process.env.AUTH_SECRET).digest();
 }
 
-export function seal(user: string, purpose: string, data: unknown) {
+export function seal(user: string, purpose: string, data: unknown, expires: number | string = "10m") {
   return new EncryptJWT({ data }).setProtectedHeader({alg:"dir",enc:"A256GCM"})
-    .setSubject(user).setAudience(purpose).setIssuedAt().setExpirationTime("10m").encrypt(key());
+    .setSubject(user).setAudience(purpose).setIssuedAt().setExpirationTime(expires).encrypt(key());
 }
 
-export async function unseal(user: string, purpose: string, value?: string) {
+export async function openEnvelope(user: string, purpose: string, value?: string) {
   if (!value) return null;
   try {
     const {payload} = await jwtDecrypt(value, key(), {subject: user, audience: purpose, requiredClaims:["exp"]});
-    return payload.data;
+    return { data: payload.data, expires: payload.exp! };
   } catch { return null; }
+}
+
+export async function unseal(user: string, purpose: string, value?: string) {
+  return (await openEnvelope(user,purpose,value))?.data ?? null;
 }
 
 export function startImport(config: Config) {
@@ -85,14 +90,14 @@ export async function recentHeaders(config: Config, code: string, verifier: stri
 
 export type Application = {id:number; company:string; title:string; submitted_at:string};
 const words = (s:string) => " " + s.toLowerCase().replace(/[^\p{L}\d]+/gu," ").trim() + " ";
-export const replySchema = z.array(z.object({id:z.number().int(),subject:z.string(),date:z.string(),provider:z.enum(providers),stage:z.string()}));
+export const replySchema = z.array(z.object({id:z.number().int(),subject:z.string(),date:z.string(),provider:z.enum(providers),stage:z.enum(stages)}));
 
 export function findReplies(headers: Header[], apps: Application[], provider: Provider) {
   const seen = new Set<number>();
   const result: z.infer<typeof replySchema> = [];
   for (const h of headers) {
     const text = words(h.from + " " + h.subject);
-    if (!/\b(interview|screening|offer|rejection|unsuccessful|application|recruitment|next steps|ansökan|intervju|rekrytering|erbjudande|avslag)\b/i.test(h.subject)) continue;
+    if (!/\b(interview|screening|offer|rejection|unsuccessful|application|recruitment|next steps|ansökan|intervju|slutintervju|rekrytering|erbjudande|anställningserbjudande|avslag)\b/i.test(h.subject)) continue;
     const matches = apps.filter(a => {
       const name = words(a.company.replace(/\s+(ab|inc\.?|ltd|llc|gmbh)$/i,""));
       return name.trim().length >= 3 && text.includes(name) && Date.parse(h.date) >= Date.parse(a.submitted_at);
@@ -103,9 +108,10 @@ export function findReplies(headers: Header[], apps: Application[], provider: Pr
     const id = candidates[0].id;
     const stage = /rejection|unsuccessful|avslag/i.test(h.subject) ? "Rejected" :
       /job offer|anställningserbjudande/i.test(h.subject) ? "Offer" :
+      /final interview|slutintervju/i.test(h.subject) ? "Final interview" :
       /technical interview|teknisk intervju/i.test(h.subject) ? "Technical interview" :
       /screening|phone interview/i.test(h.subject) ? "Screening" : "Recruiter reply";
-    const item = {id,stage,subject:h.subject.slice(0,120),date:h.date.slice(0,10),provider};
+    const item: z.infer<typeof replySchema>[number] = {id,stage,subject:h.subject.slice(0,120),date:h.date.slice(0,10),provider};
     if (Buffer.byteLength(JSON.stringify([...result,item])) > 2100) break;
     result.push(item);
     seen.add(id);

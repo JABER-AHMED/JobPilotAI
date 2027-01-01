@@ -4,6 +4,8 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { createServer } from "node:net";
+import { decodeJwt } from "jose";
+import { seal } from "../src/server/mail.ts";
 import { chromium } from "playwright-core";
 
 async function startPortal(mode, { unavailable = false } = {}) {
@@ -16,6 +18,9 @@ async function startPortal(mode, { unavailable = false } = {}) {
   const baseURL = `http://127.0.0.1:${port}`;
   const server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", String(port)], {
     stdio: "inherit", env: { ...process.env, ...(unavailable ? {AUTH_SECRET:"short"} : {}),
+      // Invite-only fixture lets us exercise opt-in and opt-out without generating anything.
+      AI_ENABLED: mode === "invite" ? "true" : "false", AI_AUTO_DRAFTS: "false",
+      AI_ACCOUNT_ID: "", AI_DAILY_LIMIT: "5", ANTHROPIC_API_KEY:"test-only", ANTHROPIC_MODEL:"test-only",
       REGISTRATION_MODE: mode, APP_URL: baseURL, GOOGLE_CLIENT_ID: "google-fixture", GOOGLE_CLIENT_SECRET: "test-only",
       MICROSOFT_CLIENT_ID: "ms-fixture", MICROSOFT_CLIENT_SECRET: "test-only", INSECURE_COOKIES: "1", NEXT_TELEMETRY_DISABLED: "1" },
   });
@@ -202,6 +207,12 @@ test("portal journey from registration to an interview", { timeout: 90000 }, asy
     await show("★ Saved");
     await page.getByRole("link", { name: "For you" }).click();
     await show("Unprepared roles");
+    await click("Not interested");
+    await show("0 results");
+    await page.getByRole("link", { name: "All jobs" }).click();
+    await click("Restore recommendation");
+    await click("☆ Save");
+    await show("★ Saved");
     await show("Senior Fullstackutvecklare");
     await page.getByRole("link", { name: "Saved jobs" }).click();
     await show("Senior Fullstackutvecklare");
@@ -220,6 +231,8 @@ test("portal journey from registration to an interview", { timeout: 90000 }, asy
     await page.goto("/jobs?saved=1");
     await click("Prepare application");
     await page.waitForURL(/applications#app-\d+/);
+    const applicationId = Number(new URL(page.url()).hash.slice("#app-".length));
+    assert.ok(applicationId);
     await show("Already applied?");
     await page.getByText("Already applied?").click();
     await page.getByRole("checkbox").check();
@@ -239,6 +252,15 @@ test("portal journey from registration to an interview", { timeout: 90000 }, asy
     await show("0 results");
     await page.goto("/settings");
     await show("Paid AI is off");
+    const limit = page.getByLabel(/Daily paid requests/);
+    await limit.fill("2");
+    await click("Save AI limit");
+    await show(/AI runs only/);
+    await page.reload();
+    assert.equal(await limit.inputValue(),"2");
+    await limit.fill("0");
+    await click("Save AI limit");
+    await show("Paid AI is off");
     await page.goto("/network");
     // Stop at the redirect. These checks must never contact an OAuth provider.
     for (const provider of ["gmail", "outlook"]) {
@@ -254,6 +276,21 @@ test("portal journey from registration to an interview", { timeout: 90000 }, asy
       assert.equal(callback.headers().location, baseURL + "/network?mail=cancelled");
       assert.ok(!(await page.context().cookies()).some(c => c.name === "jp_import"));
     }
+    // Simulate the output of the one-time callback on this local test account.
+    const session = (await page.context().cookies()).find(c=>c.name === "jp_session");
+    const user = decodeJwt(session.value).userId;
+    for (const decision of ["Dismiss", "Record stage · Final interview"]) {
+      const suggestion = {id:applicationId,subject:"Final interview",stage:"Final interview",date:"2026-02-01",provider:"gmail"};
+      const value = await seal(user, "replies", [suggestion]);
+      await page.context().addCookies([{url:baseURL, name:"jp_replies", value, httpOnly:true}]);
+      await page.goto("/network?mail=review");
+      await click(decision);
+      await show(decision === "Dismiss" ? /Suggestion dismissed/ : /Stage recorded/);
+      assert.ok(!(await page.context().cookies()).some(c=>c.name === "jp_replies"));
+      await page.goto("/applications");
+      assert.equal(await page.getByLabel("Recruitment stage").inputValue(),decision === "Dismiss" ? "Technical interview" : "Final interview");
+    }
+    await page.goto("/network");
     await page.getByLabel("Company name").fill("Atlas");
     await page.getByLabel("Board ID").fill("atlas");
     await click("Watch company");
@@ -272,6 +309,7 @@ test("portal journey from registration to an interview", { timeout: 90000 }, asy
     await show("Interview conversion");
     await page.getByRole("combobox", { name: /Submitted/ }).selectOption("30");
     await page.getByRole("combobox", { name: /Job source/ }).selectOption("manual");
+    await page.getByRole("combobox", { name: "Job title" }).selectOption("Senior Fullstackutvecklare");
     await click("Apply filters");
     await page.waitForURL(/days=30&source=manual/);
     await show(/1 of 1 reached interview/);

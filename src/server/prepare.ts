@@ -21,7 +21,7 @@ export type PrepareOutcome = { jobId: number; applicationId: number; status: App
  * Prepares (never submits) one application. Idempotent: a job has at most one application row.
  * AI output is validated deterministically; any doubt ends in the manual review queue.
  */
-export async function prepareApplication(jobId: number, questions: Question[] = [], ai: AIProvider | null = process.env.AI_AUTO_DRAFTS === "true" ? getAIProvider() : null): Promise<PrepareOutcome> {
+export async function prepareApplication(jobId: number, questions: Question[] = [], ai?: AIProvider | null): Promise<PrepareOutcome> {
   const existing = await getApplicationByJob(jobId);
   if (existing) return { jobId, applicationId: existing.id, status: existing.status, problems: [], existing: true };
 
@@ -32,6 +32,7 @@ export async function prepareApplication(jobId: number, questions: Question[] = 
   const profile = await getApplicationProfile();
   const library = (await listAnswers()).filter((a) => a.approved);
   const sel = selectCv(await listCvs(), `${job.title}\n${job.description ?? ""}`, splitList(profile.skills));
+  if (ai === undefined) ai = process.env.AI_AUTO_DRAFTS === "true" ? await getAIProvider() : null;
   const letter = await generateCoverLetter(ai, job, profile);
   const answers = await resolveAnswers(questions, { profile, library, ai, job });
   const verdict = validateApplication({

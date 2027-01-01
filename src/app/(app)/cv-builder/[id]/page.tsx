@@ -25,7 +25,7 @@ async function Editor({ params, searchParams }: PageProps<"/cv-builder/[id]">) {
       <p className="mt-2 font-medium">{skills.length ? skills.join(" · ") : "No exact skill matches. Review the description before publishing."}</p>
       <ul className="mt-2 list-disc space-y-1 pl-5">{evidence.map((line,i) => <li key={i}>{line}</li>)}</ul>
     </section>}
-    <CvEditor ai={!!getAIProvider()} jobId={job?.id} initialJobText={jobText} id={doc.id} initial={{ name: doc.name, template: doc.template, data: doc.data }} />
+    <CvEditor ai={!!(await getAIProvider())} jobId={job?.id} initialJobText={jobText} id={doc.id} initial={{ name: doc.name, template: doc.template, data: doc.data }} />
   </>;
 }
 

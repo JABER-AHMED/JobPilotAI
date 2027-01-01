@@ -1,3 +1,4 @@
+import { morningDigest } from "@/server/daily-discovery";
 import { contacts, today } from "@/server/network";
 import { getSession } from "@/lib/auth/session";
 import Link from "next/link";
@@ -26,7 +27,7 @@ import { getLatestReport } from "@/server/submit-repo";
 
 export default async function Dashboard() {
   await connection();
-  const [outcomes, recruiters] = await Promise.all([recruitmentSummary(), contacts()]);
+  const [outcomes, recruiters, digest] = await Promise.all([recruitmentSummary(), contacts(), morningDigest()]);
   const day = today();
   const due = recruiters.filter(p => p.due && p.due <= day);
   const settings = await getAutomationSettings();
@@ -64,6 +65,18 @@ export default async function Dashboard() {
       >
         <RunAgentButton hosted={hosted} />
       </Hero>
+
+      {digest && <section className="card-shadow rounded-2xl border border-border bg-surface p-5 space-y-2 text-sm">
+        <h2 className="font-semibold">Morning discovery · {digest.day} UTC</h2>
+        <p>{digest.status === "completed" ? `${digest.added ?? 0} new jobs · ${digest.qualified ?? 0} qualified at discovery` :
+          digest.status === "running" ? "Started. Waiting for the final report." :
+          "Discovery " + digest.status + ". Check your preferences and retry in Jobs."}</p>
+        <div className="flex flex-wrap gap-4 font-medium text-primary">
+          {digest.runId && !!digest.qualified && <Link href={"/jobs?recommended=1&run=" + digest.runId}>Review morning matches →</Link>}
+          <Link href="/jobs">All jobs →</Link>
+          <Link href="/audit-log">{digest.notices ? digest.notices + " source notices · " : ""}Audit log →</Link>
+        </div>
+      </section>}
 
       {due.length > 0 && <Link href="/network#recruiters" className="block rounded-2xl border border-warning/40 bg-warning/10 p-5">
         <h2 className="font-semibold">Recruiter follow-ups due · {due.length} →</h2>

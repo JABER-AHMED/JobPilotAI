@@ -32,13 +32,31 @@ The [cron configuration](https://vercel.com/docs/cron-jobs/usage-and-pricing) re
 
 To opt in, set `CRON_ACCOUNT_EMAIL` to one existing account, set `ENABLE_DAILY_DISCOVERY=true`, keep the generated secret and redeploy. Configure skills, target roles, locations and sources in the app. Enable the daily schedule for that account. The weekdays switch and pause controls apply. On Vercel the cron schedule replaces the local start time. A database claim allows one scheduled attempt per UTC day. After a failed attempt, run discovery manually. Check the audit log for sampling or source errors.
 
+The dashboard shows the date, status, new jobs, qualification count and number of notices from your latest scheduled run. **Review morning matches** opens the remaining qualified recommendations from that run. Prepared or dismissed jobs can make the current list shorter than the morning count. Check **Settings → Automation & Limits** to verify host eligibility. Use **Audit Log** to investigate source failures.
+
 Each hosted discovery checks up to four enabled sources, sampling up to twelve jobs per source. Cursors rotate between runs. Sampling can miss postings. The job starts no AI requests and submits no applications. Use **Jobs → For you** to review qualified roles without an existing application. Browser submission and local backup timers stay disabled on Vercel. Maintain an independent encrypted backup and test restoration.
 
 ## 4. Optional Anthropic access
 
 Leave `AI_ENABLED=false` for local analysis and zero provider requests. `npm run ai:check` uses the developer's `.env.local` to check [model metadata](https://platform.claude.com/docs/en/api/models/retrieve). It sends no prompt and cannot confirm credit balance or generation quality.
 
-If you accept API costs, set `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `AI_ENABLED=true` and `AI_DAILY_LIMIT=5` on the server and redeploy. Keep `AI_AUTO_DRAFTS=false` for click-only use. Excerpts may contain personal information. Automatic drafts may include profile details. AI output needs human review. Keep permissions and spending limits under review in the provider console.
+Deploy the code first. Sign in with your existing account and open **Settings → AI usage → Set up personal AI access**. Copy your account ID. On Vercel only this account will be able to opt in.
+
+If you accept provider charges, configure these Production environment variables and redeploy. Enter the key and model from your private configuration. Keep secrets out of Git.
+
+```dotenv
+AI_ENABLED=true
+AI_ACCOUNT_ID=<your account ID from Settings>
+ANTHROPIC_API_KEY=<your private API key>
+ANTHROPIC_MODEL=<the model checked with npm run ai:check>
+AI_DAILY_LIMIT=5
+AI_DAILY_OUTPUT_TOKENS=15000
+AI_AUTO_DRAFTS=false
+```
+
+Open **Settings → AI usage**, choose one paid request per day and save. Try **Jobs → Compare requirements → Compare with AI** on a non-sensitive sample and check the usage counter. Raising the personal limit up to the host maximum also enables you to try **Suggest with AI** and AI interview practice. Set the limit to zero to turn off paid requests for your account. Existing installations must opt in after upgrading.
+
+The server reserves the maximum possible output before each provider request. Matching, editing and practice each require room for 3,000 output tokens. After a successful response with usage data the unused allowance is released. Missing usage or a failed request holds the reservation until UTC midnight. Cached answers consume neither budget. Request and output limits do not cap input charges. Keep `AI_AUTO_DRAFTS=false` for click-only use. Excerpts may contain personal information. Automatic drafts may include profile details. AI output needs human review. Keep permissions and spending limits under review in the provider console.
 
 **Settings → AI usage** counts attempts per account per UTC day, including failures. It estimates standard Haiku 5.5 charges from reported input and output tokens using [published pricing](https://platform.claude.com/docs/en/about-claude/pricing). Provider invoices determine actual charges. The request limit still allows variable costs. Up to eight schema-checked structured responses can be reused by the same account that day. A digest covers the prompt, version and model. The cache stores output text that may include CV excerpts. It expires logically at UTC midnight and is replaced on the next write. Clear it manually in Settings. Plain application drafts are never cached here.
 

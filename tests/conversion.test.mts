@@ -22,7 +22,14 @@ test("outcomes count once per application and group by the submission date in St
   await add("2026-06-30T21:59Z","manual",null,null);
   await add(null,"legacy",null,null);
   await add("2026-07-15T12:00Z","other",100,"Other","submitted_uncertain");
+  await sql`UPDATE applications SET title='Designer' WHERE user_id=current_user_id() AND id=${two}`;
   const report = await conversionReport(30,"",now);
+  assert.deepEqual(report.roles,["Designer","Developer"]);
+  assert.deepEqual(report.titles.map(r=>[r.label,r.rate]),[["Developer",50],["Designer",100]]);
+  const filtered = await conversionReport(30,"lever",now,"Developer");
+  assert.equal(filtered.cvs.length,1);
+  assert.equal(filtered.total.confirmed,2);
+  assert.equal((await conversionReport(30,"lever",now,"Designer")).total.confirmed,0);
   assert.deepEqual(report.available,["legacy","lever","manual"]);
   assert.equal(report.total.confirmed,3);
   assert.equal(report.total.rate,67);

@@ -302,7 +302,7 @@ export async function approveApplicationAction(id: number): Promise<{ ok: boolea
   refresh();
   return { ok: r.outcome === "applied" || r.outcome === "uncertain", message: `${r.outcome}: ${r.detail}` };
 }
-export async function saveJobAction(id: number, saved: boolean) {
+export async function saveJobAction(id: number, saved: boolean | "dismiss") {
   await setJobSaved(id, saved);
   revalidatePath("/jobs");
 }

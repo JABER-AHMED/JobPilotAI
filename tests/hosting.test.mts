@@ -1,9 +1,10 @@
-import { test } from "./account.mts";
+import { newAccount, test } from "./account.mts";
+import { searchJobs } from "../src/server/jobs-repo.ts";
 import assert from "node:assert/strict";
 import { GET } from "../src/app/api/cron/discovery/route.ts";
-import { dailyDiscovery, authorizedCron } from "../src/server/daily-discovery.ts";
+import { dailyDiscovery, authorizedCron, morningDigest } from "../src/server/daily-discovery.ts";
 import { validHostingConfig } from "../src/server/hosting.ts";
-import { pool, requireUserId } from "../src/server/pg.ts";
+import { pool, requireUserId, withUser } from "../src/server/pg.ts";
 import { getAutomationSettings, saveAutomationSettings, saveApplicationProfile, updateAgentControl } from "../src/server/repo.ts";
 import { applicationProfileSchema } from "../src/lib/schemas.ts";
 import { runDiscovery } from "../src/server/discovery.ts";
@@ -52,6 +53,9 @@ test("daily discovery honors schedule and pause, scopes the account and claims a
   const results = await Promise.all(Array.from({length:5},()=>dailyDiscovery(email,day,discover)));
   assert.equal(results.filter(r=>r==="completed").length,1);
   assert.equal(calls,1);
+  assert.equal((await morningDigest())?.status, "completed");
+  assert.equal(await dailyDiscovery(email,new Date("2026-03-03T08:00:00Z"),async () => { throw Error("offline"); }), "failed");
+  assert.equal((await morningDigest())?.status, "failed");
 });
 
 test("bounded discovery rotates sources and samples jobs without repeatedly starting at the first page", async () => {
@@ -67,4 +71,30 @@ test("bounded discovery rotates sources and samples jobs without repeatedly star
   assert.equal(result.stats?.discovered,12,result.message);
   assert.equal((await runDiscovery({bounded:true,sources})).stats?.newJobs,1);
   assert.deepEqual(visited,[0,1,2,3,4,0,1,2]);
+});
+
+test("the morning report opens just that account's new qualified recommendations", async () => {
+  const account = await newAccount();
+  await withUser(account,async()=>{
+    const [{email}] = await pool()`SELECT email FROM users WHERE id=${account}`;
+    await saveApplicationProfile(applicationProfileSchema.parse({skills:"React, TypeScript, Node.js",yearsExperience:"8"}));
+    await saveAutomationSettings({...await getAutomationSettings(),targetRoles:"Senior Full Stack Developer",
+      allowedLocations:"Sweden",scheduleEnabled:true,minMatchScore:60});
+    const sources = [{id:"morning",name:"Fixture",minIntervalMs:0,fetch:async()=>[{
+      company:"Example",title:"Senior Full Stack Developer",location:"Stockholm, Sweden",
+      source:"morning",description:"React, TypeScript and Node.js. 5+ years of professional experience.",
+      url:"https://example.org/morning",
+    }]}];
+    const day = new Date("2026-03-04T08:15:00Z");
+    assert.equal(await dailyDiscovery(email,day,opts=>runDiscovery({...opts,sources})),"completed");
+    const report = await morningDigest();
+    assert.ok(report?.runId);
+    assert.deepEqual([report.day,report.added,report.qualified],["2026-03-04",1,1]);
+    const filters = { page:1, query:"", source:"", status:"", saved:false, recommended:true, run:report.runId };
+    assert.equal((await searchJobs(filters)).total,1);
+    await withUser(await newAccount(),async()=>{
+      assert.equal(await morningDigest(),null);
+      assert.equal((await searchJobs(filters)).total,0);
+    });
+  });
 });

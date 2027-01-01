@@ -49,3 +49,11 @@ test("replies exclude unrelated, older and ambiguous applications", () => {
   assert.equal(replies[0].id,1);
   assert.equal(replies[0].stage,"Technical interview");
 });
+
+test("final interviews and Swedish offers are reviewable suggestions", () => {
+  const app = {id:3,title:"Developer",company:"Atlas AB",submitted_at:"2026-01-05"};
+  const from = "hr@atlas.com", date = "2026-01-06";
+  for (const [subject,expected] of [["Final interview","Final interview"],["Slutintervju","Final interview"],["Anställningserbjudande","Offer"]]) {
+    assert.equal(findReplies([{from,date,subject}],[app],"gmail")[0]?.stage, expected);
+  }
+});

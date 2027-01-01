@@ -1,14 +1,15 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { AnthropicProvider, type AIProvider, type AIResult } from "@/lib/ai/provider";
-import { sql } from "./pg";
+import { registrationMode } from "./registration";
+import { requireUserId, sql } from "./pg";
 import { getSetting, putSetting } from "./repo";
 
 const key = "ai_usage_v1";
 const today = () => new Date().toISOString().slice(0,10);
 type Entry = { digest: string; result: AIResult };
 const empty = (day: string) => ({
-  day, attempts:0, hits:0, input:0, output:0, estimatedUSD:0, unpriced:0, completed:0, cache:[] as Entry[],
+  day, reserved:0, attempts:0, hits:0, input:0, output:0, estimatedUSD:0, unpriced:0, completed:0, cache:[] as Entry[],
 });
 type Usage = ReturnType<typeof empty>;
 
@@ -17,9 +18,33 @@ export function dailyLimit() {
   return Number.isInteger(limit) && limit >= 1 && limit <= 100 ? limit : 0;
 }
 
+const preference = "ai_request_limit";
+function outputLimit() {
+  const size = Number(process.env.AI_DAILY_OUTPUT_TOKENS ?? "15000");
+  return Number.isSafeInteger(size) && size > 0 ? size : 0;
+}
+
+async function access() {
+  const account = await requireUserId();
+  const allowed = process.env.AI_ACCOUNT_ID?.trim();
+  const available = process.env.AI_ENABLED === "true" && !!process.env.ANTHROPIC_API_KEY?.trim() &&
+    !!process.env.ANTHROPIC_MODEL?.trim() && !!dailyLimit() && !!outputLimit() &&
+    (allowed ? allowed === account : process.env.VERCEL !== "1" && registrationMode() !== "open");
+  const cap = available ? await getSetting<number>(preference) : null;
+  const limit = typeof cap === "number" && Number.isInteger(cap) && cap > 0 ? Math.min(cap, dailyLimit()) : 0;
+  return { available, account, limit };
+}
+
+export async function setAiLimit(limit: number) {
+  if (!Number.isInteger(limit) || limit < 0 || limit > dailyLimit()) return false;
+  if (limit && !(await access()).available) return false;
+  await putSetting(preference, limit);
+  return true;
+}
+
 async function current() {
   const usage = await getSetting<Usage>(key);
-  return usage?.day === today() ? usage : empty(today());
+  return usage?.day === today() ? { ...empty(today()), ...usage } : empty(today());
 }
 
 // Lock only the current account's counter. Never hold a transaction over the provider call.
@@ -36,16 +61,17 @@ async function update<T>(change: (state: Usage) => T) {
 }
 
 export async function aiSummary() {
-  const { day, attempts, hits, input, output, estimatedUSD, unpriced, completed, cache } = await current();
+  const [{ day, attempts, hits, input, output, reserved, estimatedUSD, unpriced, completed, cache }, config] =
+    await Promise.all([current(), access()]);
   return { day, attempts, hits, input, output, estimatedUSD, unpriced, completed, cached:cache.length,
-    limit:dailyLimit(), enabled:!!getAIProvider(), drafts:process.env.AI_AUTO_DRAFTS === "true" };
+    ...config, ceiling:dailyLimit(), outputLimit:outputLimit(), reserved, enabled:config.limit > 0, drafts:process.env.AI_AUTO_DRAFTS === "true" };
 }
 
 export async function clearAiCache() {
   await update(state => { state.cache = []; });
 }
 
-export function metered(provider:AIProvider, model:string, limit:number): AIProvider {
+export function metered(provider:AIProvider, model:string, limit:number, tokens = outputLimit()): AIProvider {
   return {
     name:provider.name,
     async generate(req,validate) {
@@ -57,6 +83,10 @@ export function metered(provider:AIProvider, model:string, limit:number): AIProv
           return { result:cached.result, day:state.day };
         }
         if (state.attempts >= limit) throw new Error("Daily AI request limit reached");
+        // Reserve the entire response allowance before the network call. Keep
+        // it charged for failures or missing usage because billing is unknown.
+        if (state.output + state.reserved + req.maxTokens > tokens) throw new Error("Daily AI output limit reached");
+        state.reserved += req.maxTokens;
         state.attempts++;
         return { result:null, day:state.day };
       });
@@ -71,6 +101,7 @@ export function metered(provider:AIProvider, model:string, limit:number): AIProv
         state.completed++;
         if (result.usage) {
           const {input_tokens:input,output_tokens:output} = result.usage;
+          state.reserved -= req.maxTokens;
           state.input += input;
           state.output += output;
           if (model === "claude-haiku-5-5") {
@@ -84,10 +115,11 @@ export function metered(provider:AIProvider, model:string, limit:number): AIProv
   };
 }
 
-export function getAIProvider(): AIProvider | null {
+export async function getAIProvider(): Promise<AIProvider | null> {
+  if (process.env.AI_ENABLED !== "true") return null;
   const apiKey = process.env.ANTHROPIC_API_KEY?.trim();
   const model = process.env.ANTHROPIC_MODEL?.trim();
-  const limit = dailyLimit();
-  if (process.env.AI_ENABLED !== "true" || !apiKey || !model || !limit) return null;
+  const { limit } = await access();
+  if (!apiKey || !model || !limit) return null;
   return metered(new AnthropicProvider(apiKey, model),model,limit);
 }

@@ -16,10 +16,10 @@ const TONE: Record<JobStatus, "success" | "warning" | "danger" | "neutral"> = {
   applied: "success",
 };
 
-export function JobsList({ jobs, docs, minScore }: { jobs: (JobRecord & { saved: boolean })[]; docs: CvDoc[]; minScore: number }) {
+export async function JobsList({ jobs, docs, minScore }: { jobs: (JobRecord & { saved: boolean; dismissed:boolean; adjustment:number })[]; docs: CvDoc[]; minScore: number }) {
   if (jobs.length === 0) return <EmptyState title="No jobs yet" description="Run discovery or add a job manually." />;
   const evidenceDocs = docs.map(({ id, name }) => ({ id, name }));
-  const ai = !!getAIProvider();
+  const ai = !!(await getAIProvider());
   return (
     <ul className="space-y-3">
       {jobs.map((j) => (
@@ -44,7 +44,10 @@ export function JobsList({ jobs, docs, minScore }: { jobs: (JobRecord & { saved:
             <form action={saveJobAction.bind(null, j.id, !j.saved)}>
               <Button type="submit" aria-pressed={j.saved}>{j.saved ? "★ Saved" : "☆ Save"}</Button>
             </form>
-            {j.status === "qualified" && <form action={prepareJobAction.bind(null, j.id)}>
+            {(j.status === "qualified" || j.dismissed) && <form action={saveJobAction.bind(null, j.id, j.dismissed ? false : "dismiss")}>
+              <Button type="submit">{j.dismissed ? "Restore recommendation" : "Not interested"}</Button>
+            </form>}
+            {j.status === "qualified" && !j.dismissed && <form action={prepareJobAction.bind(null, j.id)}>
               <Button type="submit" variant="primary">Prepare application</Button>
             </form>}
             {docs.length ? (
@@ -56,6 +59,10 @@ export function JobsList({ jobs, docs, minScore }: { jobs: (JobRecord & { saved:
               </form>
             ) : <Link className="text-sm font-medium text-primary" href="/cv-builder">Create a base CV →</Link>}
           </div>
+          {j.dismissed && <p className="mt-3 text-xs text-muted">Hidden from For you and bulk preparation. Restore to reconsider this job.</p>}
+          {!!j.adjustment && <p className="mt-3 text-xs text-muted">
+            Ranked {j.adjustment > 0 ? "higher" : "lower"} based on your feedback and interview history for this title. Match score unchanged.
+          </p>}
           {j.description && <MatchPanel jobId={j.id} docs={evidenceDocs} ai={ai} />}
           {j.description && <details className="mt-3 text-sm">
             <summary className="cursor-pointer font-medium text-primary">Job description</summary>

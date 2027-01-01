@@ -12,7 +12,7 @@ import { listApplications, listCvs } from "@/server/prep-repo";
 
 async function List() {
   await connection();
-  const [apps, history, cvs, settings] = await Promise.all([listApplications(), listMilestones(), listCvs(), getAutomationSettings()]);
+  const [apps, history, cvs, settings, provider] = await Promise.all([listApplications(), listMilestones(), listCvs(), getAutomationSettings(), getAIProvider()]);
   if (apps.length === 0) return <EmptyState title="No applications yet" description="Prepare qualified jobs to create applications." />;
   return (
     <ul className="space-y-3">
@@ -47,7 +47,7 @@ async function List() {
               <ol className="mt-2 flex flex-wrap gap-2 text-xs text-muted">
                 {history.get(a.id)?.map((item, index) => <li key={index} className="rounded-lg bg-surface-2 px-2 py-1">{item.detail} · {new Date(item.ts).toLocaleDateString("en-GB")}</li>)}
               </ol>
-              <InterviewPanel id={a.id} ai={!!getAIProvider()} />
+              <InterviewPanel id={a.id} ai={!!provider} />
             </div>
           ) : a.status !== "submitting" && (
             <div className="mt-4 flex flex-wrap items-start gap-4 text-sm">
