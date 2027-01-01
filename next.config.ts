@@ -3,8 +3,10 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   serverExternalPackages: ["playwright-core", "@sparticuz/chromium"],
   outputFileTracingExcludes: {
-    "/*": ["./data/**/*", "./.env*", "./5"],
-    "next-server": ["./data/**/*", "./.env*", "./5"],
+    // Keep individual filenames like "5" out of trace globs. Turbopack can
+    // match them inside generated chunk hashes. check-build verifies exact paths.
+    "/*": ["./data/**/*", "./.env*"],
+    "next-server": ["./data/**/*", "./.env*"],
   },
   outputFileTracingIncludes: {
     "/api/cv/*/pdf": ["./node_modules/@sparticuz/chromium/bin/**"],
