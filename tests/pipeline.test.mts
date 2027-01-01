@@ -1,16 +1,10 @@
-import { test } from "node:test";
+import { test } from "./account.mts";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jobpilot-"));
-process.env.DATABASE_PATH = path.join(dir, "test.db");
 
 const { runDiscovery, ingestManualJob, selectJobsForApplication } = await import("../src/server/discovery.ts");
 const repo = await import("../src/server/repo.ts");
 const jobsRepo = await import("../src/server/jobs-repo.ts");
-const { db } = await import("../src/server/db.ts");
+import { sql } from "../src/server/pg.ts";
 const { DEFAULT_AUTOMATION_SETTINGS, applicationProfileSchema } = await import("../src/lib/schemas.ts");
 
 const good = (over = {}) => ({
@@ -34,8 +28,8 @@ test("refuses to run with incomplete configuration", async () => {
 });
 
 test("pipeline: dedupe, score, evaluate, review queue, audit", async () => {
-  repo.saveApplicationProfile(applicationProfileSchema.parse({ skills: "TypeScript, React, Node.js", yearsExperience: "8", fullName: "A B" }));
-  repo.saveAutomationSettings({ ...DEFAULT_AUTOMATION_SETTINGS, targetRoles: "Senior Full Stack Engineer", allowedLocations: "Remote (EU)" });
+  await repo.saveApplicationProfile(applicationProfileSchema.parse({ skills: "TypeScript, React, Node.js", yearsExperience: "8", fullName: "A B" }));
+  await repo.saveAutomationSettings({ ...DEFAULT_AUTOMATION_SETTINGS, targetRoles: "Senior Full Stack Engineer", allowedLocations: "Remote (EU)" });
 
   const jobs = [
     good(),
@@ -52,10 +46,10 @@ test("pipeline: dedupe, score, evaluate, review queue, audit", async () => {
     [5, 3, 1, 1, 1, 1, 1],
   );
   assert.equal(r.stats!.readyToApply, 1);
-  assert.equal(repo.countOpenReviewItems(), 1);
-  assert.ok(repo.listAudit().some((a) => a.action === "Agent discovered job"));
-  assert.ok(repo.listAudit().some((a) => a.action.startsWith("Match score calculated")));
-  assert.equal(repo.getAgentControl().status, "idle");
+  assert.equal((await repo.countOpenReviewItems()), 1);
+  assert.ok((await repo.listAudit()).some((a) => a.action === "Agent discovered job"));
+  assert.ok((await repo.listAudit()).some((a) => a.action.startsWith("Match score calculated")));
+  assert.equal((await repo.getAgentControl()).status, "idle");
 
   // Rate-limit courtesy: immediate rerun does not refetch.
   const again = await runDiscovery({ sources: [source(jobs)], now: () => t + 10 });
@@ -69,30 +63,65 @@ test("pipeline: dedupe, score, evaluate, review queue, audit", async () => {
   assert.equal(third.stats!.duplicates, 4);
 });
 
-test("already-applied jobs are never re-added (by company+title, any URL)", () => {
-  db()
-    .prepare(`INSERT INTO applications (company, title, url, source, status, submitted_at, created_at) VALUES ('Initech', 'Senior Full Stack Developer', 'https://x/1', 's', 'applied', ?, ?)`)
-    .run(new Date().toISOString(), new Date().toISOString());
-  const out = ingestManualJob(good({ url: "https://other.example.com/9", company: "Initech Inc", externalId: undefined }));
+test("already-applied jobs are never re-added (by company+title, any URL)", async () => {
+  await sql`INSERT INTO applications (user_id, company, title, url, source, status, submitted_at) VALUES (current_user_id(), 'Initech', 'Senior Full Stack Developer', 'https://x/1', 's', 'applied', now())`;
+  const out = await ingestManualJob(good({ url: "https://other.example.com/9", company: "Initech Inc", externalId: undefined }));
   assert.equal(out.kind, "duplicate");
 });
 
-test("selection respects daily limit", () => {
-  const out = ingestManualJob(good({ url: "https://jobs.example.com/20", company: "Hooli", externalId: undefined }));
+test("selection respects daily limit", async () => {
+  const out = await ingestManualJob(good({ url: "https://jobs.example.com/20", company: "Hooli", externalId: undefined }));
   assert.equal(out.kind, "evaluated");
-  assert.equal(selectJobsForApplication().selected.length, 2);
-  repo.saveAutomationSettings({ ...repo.getAutomationSettings(), maxPerDay: 2 }); // one application already sent today
-  const sel = selectJobsForApplication();
+  assert.equal((await selectJobsForApplication()).selected.length, 2);
+  await repo.saveAutomationSettings({ ...(await repo.getAutomationSettings()), maxPerDay: 2 }); // one application already sent today
+  const sel = await selectJobsForApplication();
   assert.equal(sel.selected.length, 1);
   assert.equal(sel.deferred.length, 1);
   assert.match(sel.deferred[0].reason, /Daily/);
-  assert.equal(jobsRepo.listJobs(100, "qualified").length, 2);
+  assert.equal((await jobsRepo.listJobs(100, "qualified")).length, 2);
 });
 
 test("paused agent does not run discovery; cancel flag is consumed", async () => {
-  repo.updateAgentControl({ status: "paused" });
+  await repo.updateAgentControl({ status: "paused" });
   const r = await runDiscovery({ sources: [source([])] });
   assert.equal(r.ok, false);
   assert.match(r.message, /paused/);
-  repo.updateAgentControl({ status: "idle" });
+  await repo.updateAgentControl({ status: "idle" });
+});
+
+test("discovery rotates all role queries, observing per-source cooldown and exclusions", async () => {
+  await repo.saveAutomationSettings({ ...await repo.getAutomationSettings(), targetRoles: "A, B, C, D, E, F", disabledSources: ["remotive"] });
+  const calls: string[][] = [];
+  const adapter = { id: "rotation", name: "rotation", minIntervalMs: 100,
+    fetch: async ({queries}: {queries: string[]}) => { calls.push(queries); return []; } };
+  for (const time of [1, 50, 201]) await runDiscovery({ now: () => time, sources: [adapter, { ...adapter, id: "remotive" }] });
+  assert.deepEqual(calls, [["A","B","C"], ["D","E","F"]]);
+});
+
+test("preview, rescore, search and bookmarks respect account ownership and prepared applications", async () => {
+  const { refreshMatches } = await import("../src/server/discovery.ts");
+  const { prepareApplication } = await import("../src/server/prepare.ts");
+  const { withUser } = await import("../src/server/pg.ts");
+  const { newAccount } = await import("./account.mts");
+  const prefs = { ...await repo.getAutomationSettings(), targetRoles: "Full stack engineer", minMatchScore: 100 };
+  await repo.saveAutomationSettings(prefs);
+  const added = await ingestManualJob(good({ company: "Nordic ACME", externalId: "SE", url: "https://example.org/se", description: "TypeScript React" }));
+  assert.equal(added.kind, "evaluated");
+  assert.equal(added.status, "skipped");
+  await repo.saveAutomationSettings({ ...prefs, minMatchScore: 70 });
+  assert.equal((await refreshMatches(true)).promoted, 1);
+  assert.equal((await jobsRepo.getJobById(added.id))?.status, "skipped");
+  assert.equal((await refreshMatches()).promoted, 1);
+  await jobsRepo.setJobSaved(added.id, true);
+  const filters = { page: 1, saved: true, source: "manual", query: "nordic", status: "qualified" };
+  assert.equal((await jobsRepo.searchJobs(filters)).total, 1);
+  await withUser(await newAccount(), async () => {
+    await jobsRepo.setJobSaved(added.id, false);
+    assert.equal((await jobsRepo.searchJobs(filters)).total, 0);
+  });
+  assert.equal((await jobsRepo.searchJobs(filters)).jobs[0].saved, true);
+  await prepareApplication(added.id, [], null);
+  await repo.saveAutomationSettings(prefs);
+  await refreshMatches();
+  assert.equal((await jobsRepo.getJobById(added.id))?.status, "review");
 });

@@ -1,26 +1,9 @@
-# Technical debt & deviations from the architecture addendum
+# Remaining engineering work
 
-Decision: the addendum's large migrations were deferred to avoid a rewrite mid-project. Applied so far: `AIProvider` interface
-(Anthropic via env config; deterministic fallback when unset), Zod at boundaries, status transition map, transactional +
-idempotent application preparation, AI output validated by deterministic guards, structured audit events.
-
-| Area | Current | Target (addendum) |
-| --- | --- | --- |
-| Database | SQLite (`node:sqlite`, experimental) | PostgreSQL/Supabase, multi-tenant `user_id` |
-| Async work | Discovery runs inside a server action | Queue (BullMQ/Redis) + workers; UI observes persisted state |
-| Structure | `src/lib` (pure) + `src/server` (infra) | `modules/*` domain boundaries |
-| Application state | Transition map in `src/lib/status.ts`; not yet enforced on every write | Full state machine incl. FILLING/UPLOADING/VERIFYING |
-| Events | `audit_log` (append-only by convention) | Immutable per-application event table |
-| Logging | Audit log only | Pino structured logs with correlation IDs |
-| AI | Anthropic only; no caching/model routing | OpenAI/local providers, per-task models, result cache, token accounting |
-| Auth | Single shared password + signed cookie (single user) | Auth + RLS before any non-local deployment |
-| CI/Docs | None | GitHub Actions, ARCHITECTURE/SECURITY/TESTING, ADRs |
-
-## Phase 5
-- Agent runs in-process (no queue); scheduler lives in the Next server process.
-- Only single-page application forms are supported.
-- URL guard checks literal hosts only (no DNS resolution).
-- `ENABLE_BROWSER_SUBMISSION` is off by default; real-site submission is untested.
-- No screenshots/artifacts are captured.
-- Auth is one shared password (no users/roles); the lockout is global and in-memory.
-- Backups stay on the server volume; copy them off-site (docs/DEPLOY.md).
+- **Hosting.** Add account recovery, traffic limits across addresses and data retention controls before public hosting. Verify the restricted role and external backups in the deployment environment.
+- **Background work.** The scheduler and run locks are process-local. Introduce durable jobs, per-account leases and provider-wide fetch budgets before scaling to multiple workers.
+- **Discovery.** Matching uses bilingual rules and a limited technology dictionary. Expand the synthetic benchmark with independently labelled postings, semantic quality evaluation, publication and expiry data, and more permitted sources. Profile changes currently rescore eligible jobs synchronously.
+- **Review.** Prepared applications keep their snapshots across preference changes. The submission step rechecks eligibility. Add regeneration tools for stale drafts. Discovery review items need a richer resolution workflow.
+- **Documents.** Uploaded PDFs need manually entered matching text. Add text extraction, structured evidence references, version comparisons and storage lifecycle management. The AI checks cannot validate every statement.
+- **Recruitment.** Stage history uses audit events. Retain them when backing up. Future work includes correction of inaccurate milestones, calendar integration and interview feedback.
+- **Browser automation.** Live employer submission is unverified. Only single-page forms are supported. URL checks are limited to literal hosts. Isolate browsers and limit network egress before enabling this in a hosted environment.

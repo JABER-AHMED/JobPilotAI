@@ -1,11 +1,9 @@
-import { test } from "node:test";
+import { test, asAccount } from "./account.mts";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jobpilot-auto-"));
-process.env.DATABASE_PATH = path.join(dir, "test.db");
+const dir = fs.mkdtempSync(path.join(process.env.JOBPILOT_TEST_DIR!, "jobpilot-auto-"));
 const cvFile = path.join(dir, "cv.pdf");
 fs.writeFileSync(cvFile, "%PDF-1.4");
 
@@ -22,7 +20,20 @@ const repo = await import("../src/server/repo.ts");
 
 type Insp = import("../src/lib/automation/types.ts").Inspection;
 
-test("verifyOutcome: confirmed vs uncertain", () => {
+// ---- submitApplication with a fake browser ----
+const profile = applicationProfileSchema.parse({
+  fullName: "Ann Dev", email: "ann@example.com", phone: "+46700000000", location: "Stockholm, Sweden",
+  skills: "TypeScript, React, Node.js", yearsExperience: "8", noticePeriod: "1 month", willingToRelocate: "no",
+});
+const setMode = (mode: "manual" | "approval" | "autonomous", extra = {}) =>
+  repo.saveAutomationSettings({ ...DEFAULT_AUTOMATION_SETTINGS, targetRoles: "Senior Full Stack Engineer", allowedLocations: "Remote (EU)", mode, ...extra });
+await asAccount(async () => {
+  await repo.saveApplicationProfile(profile);
+  await prepRepo.saveCv({ name: "Main", version: 1, filePath: cvFile, text: "TypeScript React Node.js", isDefault: true });
+  await setMode("autonomous");
+});
+
+test("verifyOutcome: confirmed vs uncertain", async () => {
   const ok = verifyOutcome("Thank you for applying! Your application number: AB-12345.");
   assert.equal(ok.status, "confirmed");
   assert.equal(ok.confirmationNumber, "AB-12345");
@@ -30,14 +41,14 @@ test("verifyOutcome: confirmed vs uncertain", () => {
   assert.equal(verifyOutcome("Thank you for applying. Something went wrong, try again").status, "uncertain");
 });
 
-test("checkUrl blocks unsafe URLs", () => {
+test("checkUrl blocks unsafe URLs", async () => {
   assert.equal(checkUrl("https://boards.example.com/job/1"), null);
   for (const bad of ["http://example.com", "https://localhost/x", "https://127.0.0.1/", "https://10.1.2.3/", "https://169.254.169.254/", "https://user:pw@example.com/", "https://[::1]/", "nonsense"])
     assert.ok(checkUrl(bad), bad);
   assert.equal(checkUrl("http://127.0.0.1:3000/", true), null);
 });
 
-test("isScheduleDue: weekday, time, once per day", () => {
+test("isScheduleDue: weekday, time, once per day", async () => {
   const s = { ...DEFAULT_AUTOMATION_SETTINGS, scheduleEnabled: true, scheduleTime: "09:00", weekdaysOnly: true };
   const mon = (h: number, m = 0) => new Date(2026, 11, 7, h, m); // Mon 7 Dec 2026
   assert.equal(isScheduleDue(s, mon(8, 59), null), false);
@@ -47,21 +58,9 @@ test("isScheduleDue: weekday, time, once per day", () => {
   assert.equal(isScheduleDue({ ...s, scheduleEnabled: false }, mon(10), null), false);
 });
 
-// ---- submitApplication with a fake browser ----
-const profile = applicationProfileSchema.parse({
-  fullName: "Ann Dev", email: "ann@example.com", phone: "+46700000000", location: "Stockholm, Sweden",
-  skills: "TypeScript, React, Node.js", yearsExperience: "8", noticePeriod: "1 month", willingToRelocate: "no",
-});
-repo.saveApplicationProfile(profile);
-prepRepo.saveCv({ name: "Main", version: 1, filePath: cvFile, text: "TypeScript React Node.js", isDefault: true });
-
-const setMode = (mode: "manual" | "approval" | "autonomous", extra = {}) =>
-  repo.saveAutomationSettings({ ...DEFAULT_AUTOMATION_SETTINGS, targetRoles: "Senior Full Stack Engineer", allowedLocations: "Remote (EU)", mode, ...extra });
-setMode("autonomous");
-
 let n = 0;
 async function prepared(company = `Co${++n}`) {
-  const job = ingestManualJob({ url: `https://jobs.example.com/${company}`, company, title: "Senior Full Stack Developer", location: "Remote - Europe", employmentType: "full_time", description: "TypeScript, React, Node.js. 5+ years of experience." });
+  const job = await ingestManualJob({ url: `https://jobs.example.com/${company}`, company, title: "Senior Full Stack Developer", location: "Remote - Europe", employmentType: "full_time", description: "TypeScript, React, Node.js. 5+ years of experience." });
   const id = (job as { id: number }).id;
   const out = await prepareApplication(id, [], null);
   assert.equal(out.status, "prepared");
@@ -95,14 +94,14 @@ function fake(opts: { insp?: Insp; pageText?: string; submitError?: Error; openE
     },
   };
 }
-const status = (id: number) => prepRepo.listApplications().find((a) => a.id === id)!.status;
+const status = async (id: number) => (await prepRepo.listApplications()).find((a) => a.id === id)!.status;
 
 test("submit: confirmed → applied; rerun never resubmits", async () => {
   const id = await prepared();
   const f = fake();
   const r = await submitApplication(id, { automation: f.automation });
   assert.equal(r.outcome, "applied");
-  assert.equal(status(id), "applied");
+  assert.equal(await status(id), "applied");
   assert.ok(f.calls.applied.length >= 2);
   const again = await submitApplication(id, { automation: f.automation });
   assert.equal(again.outcome, "claimed");
@@ -113,14 +112,14 @@ test("submit: no confirmation → uncertain", async () => {
   const id = await prepared();
   const r = await submitApplication(id, { automation: fake({ pageText: "Welcome" }).automation });
   assert.equal(r.outcome, "uncertain");
-  assert.equal(status(id), "submitted_uncertain");
+  assert.equal(await status(id), "submitted_uncertain");
 });
 
 test("submit: crash after click → uncertain, no retry", async () => {
   const id = await prepared();
   const r = await submitApplication(id, { automation: fake({ submitError: new AutomationError("boom", true) }).automation });
   assert.equal(r.outcome, "uncertain");
-  assert.equal(status(id), "submitted_uncertain");
+  assert.equal(await status(id), "submitted_uncertain");
 });
 
 test("submit: CAPTCHA / login → manual review, nothing submitted", async () => {
@@ -129,7 +128,7 @@ test("submit: CAPTCHA / login → manual review, nothing submitted", async () =>
     const f = fake({ insp: { ...basic, blockers: [{ type, detail: "x" }] } });
     const r = await submitApplication(id, { automation: f.automation });
     assert.equal(r.outcome, "review");
-    assert.equal(status(id), "skipped_manual_review");
+    assert.equal(await status(id), "skipped_manual_review");
     assert.equal(f.calls.submitted, 0);
   }
 });
@@ -147,7 +146,7 @@ test("submit: retryable open error → retry, then review after max attempts", a
   const id = await prepared();
   const f = fake({ openError: new AutomationError("timeout", true) });
   assert.equal((await submitApplication(id, { automation: f.automation })).outcome, "retry");
-  assert.equal(status(id), "prepared");
+  assert.equal(await status(id), "prepared");
   let last = "retry";
   for (let i = 0; i < 3 && last === "retry"; i++) last = (await submitApplication(id, { automation: f.automation })).outcome;
   assert.equal(last, "review");
@@ -158,31 +157,41 @@ test("submit: retryable open error → retry, then review after max attempts", a
 test("submit: gating by mode, pause and limits", async () => {
   const id = await prepared();
   const f = fake();
-  setMode("manual");
+  await setMode("manual");
   assert.equal((await submitApplication(id, { automation: f.automation })).outcome, "blocked");
-  setMode("approval");
+  await setMode("approval");
   assert.equal((await submitApplication(id, { automation: f.automation })).outcome, "blocked");
-  repo.updateAgentControl({ allPaused: true });
-  setMode("autonomous");
+  await repo.updateAgentControl({ allPaused: true });
+  await setMode("autonomous");
   assert.equal((await submitApplication(id, { automation: f.automation })).outcome, "blocked");
-  repo.updateAgentControl({ allPaused: false });
-  setMode("autonomous", { maxPerDay: 1 });
+  await repo.updateAgentControl({ allPaused: false });
+  await setMode("autonomous", { maxPerDay: 1 });
   assert.equal((await submitApplication(id, { automation: f.automation })).outcome, "blocked"); // daily limit already reached
   assert.equal(f.calls.opened, 0);
-  setMode("autonomous");
+  await setMode("autonomous");
   assert.equal((await submitApplication(id, { automation: f.automation })).outcome, "applied");
 });
 
 test("submit: approval mode with approval, and duplicates", async () => {
-  setMode("approval");
+  await setMode("approval");
   const id = await prepared();
   assert.equal((await submitApplication(id, { automation: fake().automation, approved: true })).outcome, "applied");
-  setMode("autonomous");
-  const job = ingestManualJob({ url: "https://other.example.com/dup", company: "Co" + (n), title: "Senior Full Stack Developer", location: "Remote - Europe", employmentType: "full_time", description: "TypeScript, React, Node.js. 5+ years of experience." });
+  await setMode("autonomous");
+  const job = await ingestManualJob({ url: "https://other.example.com/dup", company: "Co" + (n), title: "Senior Full Stack Developer", location: "Remote - Europe", employmentType: "full_time", description: "TypeScript, React, Node.js. 5+ years of experience." });
   if (job.kind === "evaluated") {
     const out = await prepareApplication((job as { id: number }).id, [], null);
     const f = fake();
     if (out.status === "prepared") assert.equal((await submitApplication(out.applicationId, { automation: f.automation })).outcome, "duplicate");
     assert.equal(f.calls.submitted, 0);
   }
+});
+
+test("a prepared job that no longer matches is sent to review before opening a browser", async () => {
+  const id = await prepared();
+  await setMode("approval", { allowedLocations: "Stockholm" });
+  const f = fake();
+  const result = await submitApplication(id, { automation: f.automation, approved: true });
+  assert.equal(result.outcome, "review");
+  assert.equal(f.calls.opened, 0);
+  await setMode("autonomous");
 });

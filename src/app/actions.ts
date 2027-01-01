@@ -2,15 +2,19 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { confirmApplied, recordStage, selectApplicationCv } from "@/server/recruitment";
+import { setJobSaved, getJobById } from "@/server/jobs-repo";
+import { tailorCv } from "@/lib/cv/tailor";
+import { saveCvPdf } from "@/server/cv-storage";
 import { z } from "zod";
 import { emptyCv, cvDataSchema } from "@/lib/cv/schema";
 import { TEMPLATE_IDS } from "@/lib/cv/templates";
 import { createCvDoc, deleteCvDoc, getCvDoc, updateCvDoc } from "@/server/cv-docs-repo";
 import { publishCv } from "@/server/cv-pdf";
 import { isHttpUrl } from "@/lib/engine/normalize";
-import { ingestManualJob, runDiscovery, type DiscoveryResult } from "@/server/discovery";
-import { deleteCv, saveCv } from "@/server/prep-repo";
-import { prepareQualified } from "@/server/prepare";
+import { refreshMatches, ingestManualJob, runDiscovery, type DiscoveryResult } from "@/server/discovery";
+import { deleteCv } from "@/server/prep-repo";
+import { prepareApplication, prepareQualified } from "@/server/prepare";
 import { approveAndSubmit, runAgent, type AgentRunResult } from "@/server/agent";
 import { getAutomation } from "@/server/automation";
 import { requeueAfterReview } from "@/server/submit-repo";
@@ -22,6 +26,7 @@ import {
 import type { FormState } from "@/lib/form-state";
 import {
   appendAudit,
+  putSetting,
   createAnswer,
   deleteAnswer,
   resolveReviewItem,
@@ -35,8 +40,6 @@ import {
   getAutomationSettings,
 } from "@/server/repo";
 
-// NOTE: single-user personal installation: there is no authentication layer yet.
-// Add an auth check here before exposing this app beyond localhost.
 
 const refresh = () => revalidatePath("/", "layout");
 
@@ -53,61 +56,62 @@ function formToObject(fd: FormData): Record<string, FormDataEntryValue> {
 export async function saveProfileAction(_prev: FormState, fd: FormData): Promise<FormState> {
   const parsed = applicationProfileSchema.safeParse(formToObject(fd));
   if (!parsed.success) return { ok: false, errors: fieldErrors(parsed.error.issues), message: "Please fix the highlighted fields." };
-  saveApplicationProfile(parsed.data);
-  appendAudit({ action: "Application profile updated" });
-  refresh();
-  return { ok: true, message: "Profile saved." };
+  await saveApplicationProfile(parsed.data);
+  await appendAudit({ action: "Application profile updated" });
+  return refreshAfterSave("Profile saved.");
 }
 
 export async function saveAutomationAction(_prev: FormState, fd: FormData): Promise<FormState> {
   const raw = formToObject(fd);
   const parsed = automationSettingsSchema.safeParse({
     ...raw,
+    disabledSources: ["jobtech", "arbeitnow", "remotive"].filter(id => !fd.getAll("sources").includes(id)),
     scheduleEnabled: fd.get("scheduleEnabled") === "on",
     weekdaysOnly: fd.get("weekdaysOnly") === "on",
   });
   if (!parsed.success) return { ok: false, errors: fieldErrors(parsed.error.issues), message: "Please fix the highlighted fields." };
   if (parsed.data.maxPerDay > parsed.data.maxPerWeek)
     return { ok: false, errors: { maxPerDay: "Daily limit cannot exceed the weekly limit" }, message: "Please fix the highlighted fields." };
-  saveAutomationSettings(parsed.data);
-  appendAudit({
+  await saveAutomationSettings(parsed.data);
+  await appendAudit({
     action: "Automation settings updated",
     detail: `mode=${parsed.data.mode}, day=${parsed.data.maxPerDay}, week=${parsed.data.maxPerWeek}, minScore=${parsed.data.minMatchScore}`,
   });
-  refresh();
-  return { ok: true, message: "Settings saved." };
+  return refreshAfterSave("Settings saved.");
 }
 
 export async function setModeAction(mode: string): Promise<void> {
-  const current = getAutomationSettings();
+  if (process.env.VERCEL === "1") return;
+  const current = await getAutomationSettings();
   const parsed = automationSettingsSchema.safeParse({ ...current, mode });
   if (!parsed.success || current.mode === parsed.data.mode) return;
-  saveAutomationSettings(parsed.data);
-  appendAudit({ action: "Automation mode changed", detail: `${current.mode} → ${parsed.data.mode}` });
+  await saveAutomationSettings(parsed.data);
+  await appendAudit({ action: "Automation mode changed", detail: `${current.mode} → ${parsed.data.mode}` });
   refresh();
 }
 
 export async function agentControlAction(command: "pause_all" | "resume_all" | "pause" | "resume" | "cancel"): Promise<void> {
   switch (command) {
     case "pause_all":
-      updateAgentControl({ allPaused: true });
-      appendAudit({ action: "PAUSE ALL APPLICATIONS engaged" });
+      await updateAgentControl({ allPaused: true });
+      await appendAudit({ action: "PAUSE ALL APPLICATIONS engaged" });
       break;
     case "resume_all":
-      updateAgentControl({ allPaused: false });
-      appendAudit({ action: "Pause-all released" });
+      await updateAgentControl({ allPaused: false });
+      await appendAudit({ action: "Pause-all released" });
       break;
     case "pause":
-      updateAgentControl({ status: "paused" });
-      appendAudit({ action: "Agent paused" });
+      await updateAgentControl({ status: "paused" });
+      await appendAudit({ action: "Agent paused" });
       break;
     case "resume":
-      updateAgentControl({ status: "idle", cancelRequested: false });
-      appendAudit({ action: "Agent resumed" });
+      await updateAgentControl({ status: "idle", cancelRequested: false });
+      await appendAudit({ action: "Agent resumed" });
       break;
     case "cancel":
-      updateAgentControl({ cancelRequested: true, status: getAgentControl().status === "paused" ? "paused" : "idle" });
-      appendAudit({ action: "Current run cancelled" });
+      const ctrl = await getAgentControl();
+      await updateAgentControl({ cancelRequested: true, status: ctrl.status === "paused" ? "paused" : "idle" });
+      await appendAudit({ action: "Current run cancelled" });
       break;
   }
   refresh();
@@ -117,30 +121,42 @@ export async function saveAnswerAction(_prev: FormState, fd: FormData): Promise<
   const parsed = reusableAnswerSchema.safeParse(formToObject(fd));
   if (!parsed.success) return { ok: false, errors: fieldErrors(parsed.error.issues), message: "Please fix the highlighted fields." };
   const id = Number(fd.get("id") || 0);
-  if (id) updateAnswer(id, parsed.data);
-  else createAnswer(parsed.data);
-  appendAudit({ action: id ? "Reusable answer updated" : "Reusable answer created", detail: parsed.data.question });
+  if (id) await updateAnswer(id, parsed.data);
+  else await createAnswer(parsed.data);
+  await appendAudit({ action: id ? "Reusable answer updated" : "Reusable answer created", detail: parsed.data.question });
   refresh();
   return { ok: true, message: "Answer saved." };
 }
 
 export async function deleteAnswerAction(id: number): Promise<void> {
-  deleteAnswer(id);
-  appendAudit({ action: "Reusable answer deleted", detail: `id=${id}` });
+  await deleteAnswer(id);
+  await appendAudit({ action: "Reusable answer deleted", detail: `id=${id}` });
   refresh();
 }
 
 export async function toggleAnswerApprovalAction(id: number, approved: boolean): Promise<void> {
-  setAnswerApproved(id, approved);
-  appendAudit({ action: approved ? "Reusable answer approved" : "Reusable answer approval revoked", detail: `id=${id}` });
+  await setAnswerApproved(id, approved);
+  await appendAudit({ action: approved ? "Reusable answer approved" : "Reusable answer approval revoked", detail: `id=${id}` });
   refresh();
 }
 
 export async function resolveReviewAction(id: number, status: "resolved" | "dismissed"): Promise<void> {
-  resolveReviewItem(id, status);
-  appendAudit({ action: `Review item ${status}`, detail: `id=${id}` });
-  if (status === "resolved" && requeueAfterReview(id)) appendAudit({ action: "Application re-queued after manual review", detail: `review=${id}` });
+  await resolveReviewItem(id, status);
+  await appendAudit({ action: `Review item ${status}`, detail: `id=${id}` });
+  if (status === "resolved" && await requeueAfterReview(id)) await appendAudit({ action: "Application re-queued after manual review", detail: `review=${id}` });
   refresh();
+}
+
+async function refreshAfterSave(message: string) {
+  const result = await refreshMatches();
+  refresh();
+  return { ok: true, message: `${message} ${result.checked} jobs checked · ${result.promoted} newly qualified · ${result.removed} no longer qualified.` };
+}
+
+export async function refreshMatchesAction(preview: boolean) {
+  const result = await refreshMatches(preview !== false);
+  if (preview === false) refresh();
+  return result;
 }
 
 export async function runDiscoveryAction(): Promise<DiscoveryResult> {
@@ -161,7 +177,7 @@ const manualJobSchema = z.object({
 export async function addManualJobAction(_prev: FormState, fd: FormData): Promise<FormState> {
   const parsed = manualJobSchema.safeParse(formToObject(fd));
   if (!parsed.success) return { ok: false, errors: fieldErrors(parsed.error.issues), message: "Please fix the highlighted fields." };
-  const out = ingestManualJob(parsed.data);
+  const out = await ingestManualJob(parsed.data);
   refresh();
   if (out.kind === "invalid") return { ok: false, message: out.message };
   if (out.kind === "duplicate") return { ok: false, message: `Not added: ${out.message}.` };
@@ -171,22 +187,27 @@ export async function addManualJobAction(_prev: FormState, fd: FormData): Promis
 const cvSchema = z.object({
   name: z.string().trim().min(1, "Name is required").max(100),
   version: z.coerce.number().int().min(1).max(999),
-  filePath: z.string().trim().regex(/^\/.+\.(pdf|docx?)$/i, "Absolute path to a .pdf/.doc/.docx file"),
   text: z.string().trim().max(50000).default(""),
 });
 
 export async function saveCvAction(_prev: FormState, fd: FormData): Promise<FormState> {
   const parsed = cvSchema.safeParse(formToObject(fd));
   if (!parsed.success) return { ok: false, errors: fieldErrors(parsed.error.issues), message: "Please fix the highlighted fields." };
-  saveCv({ ...parsed.data, isDefault: fd.get("isDefault") === "on" });
-  appendAudit({ action: "CV saved", detail: `${parsed.data.name} v${parsed.data.version}` });
+  const file = fd.get("file");
+  const maxMB = process.env.VERCEL === "1" ? 4 : 5;
+  if (!(file instanceof File) || !file.size || file.size > maxMB * 1024 * 1024)
+    return { ok: false, message: `Choose a PDF up to ${maxMB} MB.` };
+  const pdf = Buffer.from(await file.arrayBuffer());
+  if (pdf.subarray(0, 5).toString() !== "%PDF-") return { ok: false, message: "Choose a valid PDF." };
+  await saveCvPdf(pdf, { ...parsed.data, isDefault: fd.get("isDefault") === "on" });
+  await appendAudit({ action: "CV saved", detail: `${parsed.data.name} v${parsed.data.version}` });
   refresh();
   return { ok: true, message: "CV saved." };
 }
 
 export async function deleteCvAction(id: number): Promise<void> {
-  deleteCv(id);
-  appendAudit({ action: "CV deleted", detail: `id=${id}` });
+  await deleteCv(id);
+  await appendAudit({ action: "CV deleted", detail: `id=${id}` });
   refresh();
 }
 
@@ -219,7 +240,7 @@ export async function createCvDocAction(fd: FormData): Promise<void> {
   const parsed = z
     .object({ name: z.string().trim().min(1).max(80).catch("My CV"), template: z.enum(TEMPLATE_IDS).catch("modern") })
     .parse({ name: fd.get("name"), template: fd.get("template") });
-  const p = getApplicationProfile();
+  const p = await getApplicationProfile();
   const data = emptyCv();
   data.basics = {
     ...data.basics,
@@ -234,43 +255,43 @@ export async function createCvDocAction(fd: FormData): Promise<void> {
     ].filter((l) => l.url),
   };
   if (p.skills) data.skills = [{ group: "Skills", items: p.skills.replace(/\n/g, ", ") }];
-  const id = createCvDoc(parsed.name, parsed.template, data);
-  appendAudit({ action: "CV document created", detail: parsed.name });
+  const id = await createCvDoc(parsed.name, parsed.template, data);
+  await appendAudit({ action: "CV document created", detail: parsed.name });
   refresh();
   redirect(`/cv-builder/${id}`);
 }
 
 export async function duplicateCvDocAction(id: number): Promise<void> {
-  const doc = getCvDoc(id);
+  const doc = await getCvDoc(id);
   if (!doc) return;
-  const newId = createCvDoc(`${doc.name} (copy)`.slice(0, 80), doc.template, doc.data);
+  const newId = await createCvDoc(`${doc.name} (copy)`.slice(0, 80), doc.template, doc.data);
   refresh();
   redirect(`/cv-builder/${newId}`);
 }
 
 export async function deleteCvDocAction(id: number): Promise<void> {
-  deleteCvDoc(id);
-  appendAudit({ action: "CV document deleted", detail: `id=${id}` });
+  await deleteCvDoc(id);
+  await appendAudit({ action: "CV document deleted", detail: `id=${id}` });
   refresh();
 }
 
 export async function saveCvDocAction(id: number, input: unknown): Promise<{ ok: boolean; message: string }> {
   const parsed = cvDocSchema.safeParse(input);
   if (!parsed.success) return { ok: false, message: parsed.error.issues[0]?.message ?? "Invalid CV data." };
-  if (!updateCvDoc(id, parsed.data)) return { ok: false, message: "This CV no longer exists." };
+  if (!await updateCvDoc(id, parsed.data)) return { ok: false, message: "This CV no longer exists." };
   refresh();
   return { ok: true, message: "Saved." };
 }
 
 /** Generates the PDF and registers it in Settings → CVs so the agent can attach it to applications. */
 export async function publishCvDocAction(id: number, makeDefault: boolean): Promise<{ ok: boolean; message: string }> {
-  const doc = getCvDoc(id);
+  const doc = await getCvDoc(id);
   if (!doc) return { ok: false, message: "This CV no longer exists." };
   try {
     const { version } = await publishCv(doc, makeDefault);
-    appendAudit({ action: "CV published", detail: `${doc.name} v${version}${makeDefault ? " (default)" : ""}` });
+    await appendAudit({ action: "CV published", detail: `${doc.name} v${version}${makeDefault ? " (default)" : ""}` });
     refresh();
-    return { ok: true, message: `Published as “${doc.name}” v${version}. The agent can now attach it.` };
+    return { ok: true, message: `Published as "${doc.name}" v${version}. The agent can now attach it.` };
   } catch (e) {
     return { ok: false, message: `Could not generate the PDF: ${e instanceof Error ? e.message.split("\n")[0] : "unknown error"}` };
   }
@@ -280,4 +301,42 @@ export async function approveApplicationAction(id: number): Promise<{ ok: boolea
   const r = await approveAndSubmit(id, getAutomation());
   refresh();
   return { ok: r.outcome === "applied" || r.outcome === "uncertain", message: `${r.outcome}: ${r.detail}` };
+}
+export async function saveJobAction(id: number, saved: boolean) {
+  await setJobSaved(id, saved);
+  revalidatePath("/jobs");
+}
+
+export async function tailorCvAction(jobId: number, fd: FormData) {
+  const [job, master] = await Promise.all([getJobById(jobId), getCvDoc(Number(fd.get("doc")))]);
+  if (!job || !master) return;
+  const { data } = tailorCv(master.data, job.title + "\n" + (job.description ?? ""));
+  const name = `${job.company} · ${job.title}`.slice(0, 80);
+  const id = await createCvDoc(name, master.template, data);
+  await putSetting(`tailored_job:${id}`, job.id);
+  await appendAudit({ action: "Tailored CV draft created", jobId, detail: `${master.name} → ${name}` });
+  refresh();
+  redirect(`/cv-builder/${id}?job=${job.id}`);
+}
+
+export async function recordStageAction(id: number, fd: FormData) {
+  await recordStage(id, fd.get("stage"));
+  refresh();
+}
+
+export async function confirmAppliedAction(id: number, fd: FormData) {
+  if (fd.get("confirmed") === "on") await confirmApplied(id);
+  refresh();
+}
+
+export async function selectApplicationCvAction(id: number, fd: FormData) {
+  const cvId = Number(fd.get("cv"));
+  if (Number.isSafeInteger(cvId) && cvId > 0) await selectApplicationCv(id, cvId);
+  refresh();
+}
+
+export async function prepareJobAction(jobId: number) {
+  const result = await prepareApplication(jobId);
+  refresh();
+  redirect(`/applications#app-${result.applicationId}`);
 }

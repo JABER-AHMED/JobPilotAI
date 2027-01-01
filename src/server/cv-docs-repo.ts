@@ -1,7 +1,9 @@
 import "server-only";
-import { db } from "./db";
+import { sql } from "./pg";
 import { parseCvData, type CvData } from "@/lib/cv/schema";
 import { TEMPLATE_IDS, type TemplateId } from "@/lib/cv/templates";
+
+const db = sql;
 
 export type CvDoc = { id: number; name: string; template: TemplateId; data: CvData; createdAt: string; updatedAt: string };
 type Row = { id: number; name: string; template: string; data: string; created_at: string; updated_at: string };
@@ -15,28 +17,33 @@ const toDoc = (r: Row): CvDoc => ({
   updatedAt: r.updated_at,
 });
 
-export const listCvDocs = (): CvDoc[] => (db().prepare("SELECT * FROM cv_documents ORDER BY updated_at DESC").all() as Row[]).map(toDoc);
-
-export function getCvDoc(id: number): CvDoc | null {
-  const r = db().prepare("SELECT * FROM cv_documents WHERE id = ?").get(id) as Row | undefined;
-  return r ? toDoc(r) : null;
+export async function listCvDocs(): Promise<CvDoc[]> {
+  const rows = await db<Row[]>`SELECT * FROM cv_documents WHERE user_id = current_user_id() ORDER BY updated_at DESC`;
+  return rows.map(toDoc);
 }
 
-export function createCvDoc(name: string, template: TemplateId, data: CvData): number {
+export async function getCvDoc(id: number): Promise<CvDoc | null> {
+  const rows = await db<Row[]>`SELECT * FROM cv_documents WHERE user_id = current_user_id() AND id = ${id}`;
+  return rows[0] ? toDoc(rows[0]) : null;
+}
+
+export async function createCvDoc(name: string, template: TemplateId, data: CvData): Promise<number> {
   const now = new Date().toISOString();
-  const r = db().prepare("INSERT INTO cv_documents (name, template, data, created_at, updated_at) VALUES (?, ?, ?, ?, ?)").run(name, template, JSON.stringify(data), now, now);
-  return Number(r.lastInsertRowid);
+  const rows = await db`INSERT INTO cv_documents (user_id, name, template, data, created_at, updated_at) VALUES (current_user_id(), ${name}, ${template}, ${JSON.stringify(data)}, ${now}, ${now}) RETURNING id`;
+  return rows[0].id;
 }
 
-export function updateCvDoc(id: number, v: { name: string; template: TemplateId; data: CvData }): boolean {
-  const r = db().prepare("UPDATE cv_documents SET name = ?, template = ?, data = ?, updated_at = ? WHERE id = ?").run(v.name, v.template, JSON.stringify(v.data), new Date().toISOString(), id);
-  return Number(r.changes) > 0;
+export async function updateCvDoc(id: number, v: { name: string; template: TemplateId; data: CvData }): Promise<boolean> {
+  const rows = await db`UPDATE cv_documents SET name = ${v.name}, template = ${v.template}, data = ${JSON.stringify(v.data)}, updated_at = ${new Date().toISOString()} WHERE user_id = current_user_id() AND id = ${id}`;
+  return rows.count > 0;
 }
 
-export const deleteCvDoc = (id: number) => void db().prepare("DELETE FROM cv_documents WHERE id = ?").run(id);
+export async function deleteCvDoc(id: number): Promise<void> {
+  await db`DELETE FROM cv_documents WHERE user_id = current_user_id() AND id = ${id}`;
+}
 
 /** Next free version number for a published CV name (the `cvs` table is unique on name+version). */
-export function nextCvVersion(name: string): number {
-  const r = db().prepare("SELECT MAX(version) AS v FROM cvs WHERE name = ?").get(name) as { v: number | null };
-  return (r.v ?? 0) + 1;
+export async function nextCvVersion(name: string): Promise<number> {
+  const rows = await db`SELECT MAX(version)::int AS v FROM cvs WHERE user_id = current_user_id() AND name = ${name}`;
+  return (rows[0]?.v ?? 0) + 1;
 }

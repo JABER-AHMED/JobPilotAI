@@ -144,3 +144,25 @@ test("mapRemotiveJob maps and rejects malformed items", () => {
   assert.deepEqual([j?.source, j?.externalId, j?.company, j?.description], ["remotive", "5", "Acme", "Hi"]);
   assert.equal(mapRemotiveJob({ id: 1 }), null);
 });
+
+test("Swedish title equivalents, locations and experience", () => {
+  for (const title of ["Systemutvecklare", "Mjukvaruutvecklare"])
+    assert.equal(roleMatch(title, ["Senior Software Engineer"]).ratio, 1);
+  assert.equal(roleMatch("Senior Fullstackutvecklare", ["Full Stack Developer"]).ratio, 1);
+  assert.equal(roleMatch("Junior Fullstackutvecklare", ["Senior Full Stack Developer"]).ratio, 0);
+  assert.equal(requiredYears("Krav: Minst 10 års erfarenhet av Java. Meriterande: 12 års erfarenhet."), 10);
+  assert.equal(scoreJob({ ...good, location: "Göteborg" }, profile, { ...prefs, allowedLocations: ["Sweden"] }).signals.locationOk, true);
+});
+
+test("preferred keywords cannot hide missing Swedish requirements", () => {
+  const job = { ...good, description: "Krav: Minst 10 års erfarenhet av Java och flytande svenska. Meriterande: React, TypeScript, Node.js, SQL, Docker, Git." };
+  const p = { ...profile, skills: "React, TypeScript, Node.js, SQL, Docker, Git", yearsExperience: "3", languages: "English" };
+  const result = scoreJob(job, p, prefs);
+  assert.equal(result.signals.experience, "too_high");
+  assert.ok(result.score < 80);
+  assert.equal(result.signals.requirementGaps.length, 2);
+  assert.equal(evalGood(job, p).outcome, "skipped");
+  assert.equal(evalGood(job, { ...p, yearsExperience: "10" }).outcome, "review");
+  assert.equal(evalGood(job, { ...p, yearsExperience: "10", skills: p.skills + ", Java", languages: "Swedish C1" }).outcome, "qualified");
+  assert.equal(evalGood({ description: good.description + " Swedish is not required. Kubernetes preferred." }).outcome, "qualified");
+});

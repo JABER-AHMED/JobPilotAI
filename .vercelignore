@@ -1,0 +1,14 @@
+.env*
+.qodo
+.git
+.next
+node_modules
+data
+5
+*.dump
+*.backup
+*.pdf
+*.pem
+*.log
+*.tsbuildinfo
+coverage

@@ -1,11 +1,5 @@
-import { test } from "node:test";
+import { test } from "./account.mts";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jobpilot-src-"));
-process.env.DATABASE_PATH = path.join(dir, "test.db");
 
 const { mapJobTechHit, canonSwedishEmployment } = await import("../src/lib/sources/jobtech.ts");
 const { mapArbeitnowJob } = await import("../src/lib/sources/arbeitnow.ts");
@@ -14,7 +8,7 @@ const { canonEmployment } = await import("../src/lib/engine/scoring.ts");
 const { getDashboardStats, normalizeReason } = await import("../src/server/stats-repo.ts");
 const { ingestManualJob } = await import("../src/server/discovery.ts");
 
-test("JobTech hit maps to a RawJob with English location and canonical employment", () => {
+test("JobTech hit maps to a RawJob with English location and canonical employment", async () => {
   const job = mapJobTechHit({
     id: "123",
     headline: "Senior Full Stack Developer",
@@ -37,7 +31,7 @@ test("JobTech hit maps to a RawJob with English location and canonical employmen
   assert.equal(canonSwedishEmployment("Deltid", null), "part_time");
 });
 
-test("Arbeitnow job maps; double-escaped HTML is decoded", () => {
+test("Arbeitnow job maps; double-escaped HTML is decoded", async () => {
   const job = mapArbeitnowJob({
     slug: "dev-1",
     company_name: "Co",
@@ -54,29 +48,29 @@ test("Arbeitnow job maps; double-escaped HTML is decoded", () => {
   assert.equal(mapArbeitnowJob({ slug: 1 }), null);
 });
 
-test("all sources are registered with unique ids and a rate limit", () => {
+test("all sources are registered with unique ids and a rate limit", async () => {
   assert.deepEqual(SOURCES.map((s) => s.id).sort(), ["arbeitnow", "jobtech", "remotive"]);
   assert.ok(SOURCES.every((s) => s.minIntervalMs >= 60 * 60 * 1000));
 });
 
-test("dashboard stats: empty database", () => {
-  const s = getDashboardStats(7);
+test("dashboard stats: empty database", async () => {
+  const s = await getDashboardStats(7);
   assert.equal(s.totals.jobs, 0);
   assert.equal(s.totals.avgScore, null);
   assert.equal(s.daily.length, 7);
   assert.equal(s.scoreBuckets.length, 5);
 });
 
-test("dashboard stats: counts jobs, sources, score buckets and skip reasons", () => {
+test("dashboard stats: counts jobs, sources, score buckets and skip reasons", async () => {
   for (const [i, title] of ["Barista", "Chef", "Welder"].entries())
-    ingestManualJob({ url: `https://x${i}.example.com/j`, company: `Co${i}`, title, location: "Nowhere", employmentType: "full_time", description: "unrelated" });
-  const s = getDashboardStats(7);
+    await ingestManualJob({ url: `https://x${i}.example.com/j`, company: `Co${i}`, title, location: "Nowhere", employmentType: "full_time", description: "unrelated" });
+  const s = await getDashboardStats(7);
   assert.equal(s.totals.jobs, 3);
   assert.equal(s.funnel[0].value, 3);
   assert.equal(s.scoreBuckets.reduce((n, b) => n + b.value, 0), 3);
   assert.equal(s.bySource.reduce((n, b) => n + b.jobs, 0), 3);
   assert.equal(s.daily.reduce((n, d) => n + d.discovered, 0), 3);
-  assert.ok(s.topMatches.length === 3 && s.topMatches[0].score >= s.topMatches[2].score);
+  assert.equal(s.topMatches.length, 0, "skipped jobs are never top recommendations");
   assert.ok(s.topSkipReasons.length > 0);
   assert.equal(normalizeReason("Match score 35 is below 80"), normalizeReason("Match score 42 is below 80"));
 });
@@ -112,9 +106,9 @@ test("job list is ordered Sweden first, then by score", async () => {
   const { listJobs } = await import("../src/server/jobs-repo.ts");
   const mk = (n: number, location: string, title: string) =>
     ingestManualJob({ url: `https://ord${n}.example.com/j`, company: `Ord${n}`, title, location, employmentType: "full_time", description: "x" });
-  mk(1, "Berlin, Germany", "Senior Software Engineer");
-  mk(2, "Stockholm, Sweden", "Barista");
-  const jobs = listJobs(50);
+  await mk(1, "Berlin, Germany", "Senior Software Engineer");
+  await mk(2, "Stockholm, Sweden", "Barista");
+  const jobs = await listJobs(50);
   const firstForeign = jobs.findIndex((j) => /Berlin/.test(j.location ?? ""));
   const lastSwedish = jobs.map((j) => /Sweden/.test(j.location ?? "")).lastIndexOf(true);
   assert.ok(lastSwedish < firstForeign, "all Swedish jobs come before the first foreign job");

@@ -1,4 +1,9 @@
-import { Badge, EmptyState } from "@/components/ui";
+import { getAIProvider } from "@/server/ai";
+import { MatchPanel } from "./match-panel";
+import Link from "next/link";
+import { prepareJobAction, saveJobAction, tailorCvAction } from "@/app/actions";
+import type { CvDoc } from "@/server/cv-docs-repo";
+import { Badge, Button, EmptyState } from "@/components/ui";
 import { JOB_STATUS_LABEL, type JobStatus } from "@/lib/engine/types";
 import { isSwedenJob } from "@/lib/engine/region";
 import type { JobRecord } from "@/server/jobs-repo";
@@ -11,8 +16,10 @@ const TONE: Record<JobStatus, "success" | "warning" | "danger" | "neutral"> = {
   applied: "success",
 };
 
-export function JobsList({ jobs }: { jobs: JobRecord[] }) {
+export function JobsList({ jobs, docs, minScore }: { jobs: (JobRecord & { saved: boolean })[]; docs: CvDoc[]; minScore: number }) {
   if (jobs.length === 0) return <EmptyState title="No jobs yet" description="Run discovery or add a job manually." />;
+  const evidenceDocs = docs.map(({ id, name }) => ({ id, name }));
+  const ai = !!getAIProvider();
   return (
     <ul className="space-y-3">
       {jobs.map((j) => (
@@ -29,12 +36,33 @@ export function JobsList({ jobs }: { jobs: JobRecord[] }) {
             </div>
             <div className="flex shrink-0 items-center gap-2">
               {isSwedenJob(j) && <Badge tone="success">Sweden</Badge>}
-              {j.matchScore !== null && <Badge tone={j.matchScore >= 80 ? "success" : "neutral"}>{j.matchScore}%</Badge>}
+              {j.matchScore !== null && <Badge tone={j.matchScore >= minScore && j.status === "qualified" ? "success" : "neutral"}>{j.matchScore}/100</Badge>}
               <Badge tone={TONE[j.status]}>{JOB_STATUS_LABEL[j.status]}</Badge>
             </div>
           </div>
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <form action={saveJobAction.bind(null, j.id, !j.saved)}>
+              <Button type="submit" aria-pressed={j.saved}>{j.saved ? "★ Saved" : "☆ Save"}</Button>
+            </form>
+            {j.status === "qualified" && <form action={prepareJobAction.bind(null, j.id)}>
+              <Button type="submit" variant="primary">Prepare application</Button>
+            </form>}
+            {docs.length ? (
+              <form action={tailorCvAction.bind(null, j.id)} className="flex max-w-full flex-wrap gap-2">
+                <select name="doc" aria-label="Base CV" className="max-w-52 rounded-xl border border-border bg-surface px-3 py-2 text-sm">
+                  {docs.map(doc => <option key={doc.id} value={doc.id}>{doc.name}</option>)}
+                </select>
+                <Button type="submit">Tailor a copy</Button>
+              </form>
+            ) : <Link className="text-sm font-medium text-primary" href="/cv-builder">Create a base CV →</Link>}
+          </div>
+          {j.description && <MatchPanel jobId={j.id} docs={evidenceDocs} ai={ai} />}
+          {j.description && <details className="mt-3 text-sm">
+            <summary className="cursor-pointer font-medium text-primary">Job description</summary>
+            <p className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap break-words leading-6">{j.description}</p>
+          </details>}
           {(j.reasons.length > 0 || j.breakdown.length > 0) && (
-            <details className="mt-4 rounded-xl bg-surface-2/60 px-4 py-3 text-sm">
+            <details className="mt-4 overflow-auto rounded-xl bg-surface-2/60 px-4 py-3 text-sm">
               <summary className="cursor-pointer text-xs font-medium text-muted hover:text-foreground">Why this score?</summary>
               <ul className="mt-2 list-disc space-y-1 pl-5">
                 {j.reasons.map((r) => (

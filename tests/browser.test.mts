@@ -1,13 +1,12 @@
-import { test, after } from "node:test";
+import { test, asAccount } from "./account.mts";
+import { after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
-import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jobpilot-browser-"));
-process.env.DATABASE_PATH = path.join(dir, "test.db");
+const dir = fs.mkdtempSync(path.join(process.env.JOBPILOT_TEST_DIR!, "jobpilot-browser-"));
 process.env.JOBPILOT_ALLOW_PRIVATE_URLS = "1";
 const cvFile = path.join(dir, "cv.pdf");
 fs.writeFileSync(cvFile, "%PDF-1.4 fixture-cv");
@@ -49,30 +48,33 @@ await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
 const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 after(() => server.close());
 
-repo.saveApplicationProfile(
-  applicationProfileSchema.parse({
-    fullName: "Ann Dev", email: "ann@example.com", phone: "+46700000000", location: "Stockholm, Sweden",
-    skills: "TypeScript, React, Node.js", yearsExperience: "8", noticePeriod: "1 month", willingToRelocate: "no",
-  }),
-);
-repo.saveAutomationSettings({ ...DEFAULT_AUTOMATION_SETTINGS, targetRoles: "Senior Full Stack Engineer", allowedLocations: "Remote (EU)", mode: "autonomous" });
-prepRepo.saveCv({ name: "Main", version: 1, filePath: cvFile, text: "TypeScript React Node.js", isDefault: true });
+await asAccount(async () => {
+  await repo.saveApplicationProfile(
+    applicationProfileSchema.parse({
+      fullName: "Ann Dev", email: "ann@example.com", phone: "+46700000000", location: "Stockholm, Sweden",
+      skills: "TypeScript, React, Node.js", yearsExperience: "8", noticePeriod: "1 month", willingToRelocate: "no",
+    }),
+  );
+  await repo.saveAutomationSettings({ ...DEFAULT_AUTOMATION_SETTINGS, targetRoles: "Senior Full Stack Engineer", allowedLocations: "Remote (EU)", mode: "autonomous" });
+  await prepRepo.saveCv({ name: "Main", version: 1, filePath: cvFile, text: "TypeScript React Node.js", isDefault: true });
+});
 
 async function prepared(urlPath: string, company: string) {
-  const job = ingestManualJob({ url: base + urlPath, company, title: "Senior Full Stack Developer", location: "Remote - Europe", employmentType: "full_time", description: "TypeScript, React, Node.js. 5+ years of experience." });
+  const job = await ingestManualJob({ url: base + urlPath, company, title: "Senior Full Stack Developer", location: "Remote - Europe", employmentType: "full_time", description: "TypeScript, React, Node.js. 5+ years of experience." });
   const out = await prepareApplication((job as { id: number }).id, [], null);
   assert.equal(out.status, "prepared");
   // Ingestion normalizes http→https; the local fixture is http, so restore it.
-  (await import("../src/server/db.ts")).db().prepare("UPDATE applications SET url = ? WHERE id = ?").run(base + urlPath, out.applicationId);
+  const { sql } = await import("../src/server/pg.ts");
+  await sql`UPDATE applications SET url = ${base + urlPath} WHERE id = ${out.applicationId}`;
   return out.applicationId;
 }
-const status = (id: number) => prepRepo.listApplications().find((a) => a.id === id)!.status;
+const status = async (id: number) => (await prepRepo.listApplications()).find((a) => a.id === id)!.status;
 
 test("real browser: fills the form, uploads the CV, submits and verifies", { timeout: 90000 }, async () => {
   const id = await prepared("/apply", "BrowserCo");
   const r = await submitApplication(id, { automation: new PlaywrightAutomation() });
   assert.equal(r.outcome, "applied", r.detail);
-  assert.equal(status(id), "applied");
+  assert.equal(await status(id), "applied");
   assert.equal(posts.length, 1);
   assert.match(posts[0], /Ann Dev/);
   assert.match(posts[0], /ann@example\.com/);
@@ -88,7 +90,7 @@ test("real browser: CAPTCHA page → manual review, nothing submitted", { timeou
   const r = await submitApplication(id, { automation: new PlaywrightAutomation() });
   assert.equal(r.outcome, "review");
   assert.match(r.detail, /CAPTCHA/);
-  assert.equal(status(id), "skipped_manual_review");
+  assert.equal(await status(id), "skipped_manual_review");
   assert.equal(posts.length, 1);
 });
 

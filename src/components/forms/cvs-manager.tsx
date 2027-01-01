@@ -7,7 +7,7 @@ import { Field, FormStatus, inputClass } from "@/components/forms/fields";
 import { initialFormState } from "@/lib/form-state";
 import type { Cv } from "@/lib/prep/cv";
 
-export function CvsManager({ cvs }: { cvs: Cv[] }) {
+export function CvsManager({ cvs, maxMB }: { cvs: Cv[]; maxMB: number }) {
   const [state, action, pending] = useActionState(saveCvAction, initialFormState);
   const err = (n: string) => state.errors?.[n];
   return (
@@ -21,8 +21,9 @@ export function CvsManager({ cvs }: { cvs: Cv[] }) {
             <input id="version" name="version" type="number" min={1} defaultValue={1} className={inputClass} />
           </Field>
           <div className="md:col-span-2">
-            <Field label="File path" name="filePath" error={err("filePath")} help="Absolute path on this machine, e.g. /Users/you/Documents/cv.pdf">
-              <input id="filePath" name="filePath" className={inputClass} />
+            <Field label="CV file" name="file" help={`PDF up to ${maxMB} MB`}>
+              <input id="file" name="file" required type="file" accept=".pdf,application/pdf" className={inputClass}
+                onChange={({currentTarget: input}) => input.setCustomValidity((input.files?.[0]?.size ?? 0) > maxMB * 1024 * 1024 ? `Choose a PDF up to ${maxMB} MB.` : "")} />
             </Field>
           </div>
           <div className="md:col-span-2">
@@ -48,7 +49,7 @@ export function CvsManager({ cvs }: { cvs: Cv[] }) {
               <p className="font-medium">
                 {c.name} v{c.version} {c.isDefault && <Badge tone="success">Default</Badge>}
               </p>
-              <p className="truncate font-mono text-xs text-muted">{c.filePath}</p>
+              <p className="truncate font-mono text-xs text-muted">{c.text ? "Ready for skill matching" : "No matching text provided"}</p>
             </div>
             <Button
               variant="danger"

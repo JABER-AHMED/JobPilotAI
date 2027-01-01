@@ -1,0 +1,31 @@
+name: JobPilot checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DISABLE_SCHEDULER: "true"
+      ENABLE_BROWSER_SUBMISSION: "false"
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql
+          echo "$(pg_config --bindir)" >> "$GITHUB_PATH"
+      - run: npx playwright-core install --with-deps chromium chromium-headless-shell
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      - run: npm run typecheck
+      - run: npm run test:portal
+        env:
+          JOBPILOT_SERVERLESS_CHROMIUM: "1"

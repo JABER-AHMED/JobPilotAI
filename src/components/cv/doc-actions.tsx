@@ -7,7 +7,7 @@ export function DocActions({ id, name }: { id: number; name: string }) {
   const [pending, start] = useTransition();
   const cls = "rounded-lg px-2.5 py-1.5 text-xs font-medium text-muted transition hover:bg-surface-2 hover:text-foreground disabled:opacity-50";
   return (
-    <div className="flex items-center gap-1">
+    <div className="flex flex-wrap items-center gap-1">
       <a href={`/api/cv/${id}/pdf`} className={cls}>
         PDF
       </a>

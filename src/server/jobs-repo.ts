@@ -1,5 +1,5 @@
 import "server-only";
-import { db } from "./db";
+import { sql } from "./pg";
 import { SENT_STATUSES } from "@/lib/status";
 import { byHomeMarket, isSwedenJob } from "@/lib/engine/region";
 import type { JobStatus, ScoreComponent } from "@/lib/engine/types";
@@ -66,17 +66,15 @@ const toJob = (r: JobRow): JobRecord => ({
   discoveredAt: r.discovered_at,
 });
 
-export function jobExists(j: { url: string; dedupeKey: string; source: string; externalId?: string | null }): boolean {
-  const row = db()
-    .prepare(
-      `SELECT id FROM jobs WHERE url = ? OR dedupe_key = ? OR (source = ? AND external_id IS NOT NULL AND external_id = ?) LIMIT 1`,
-    )
-    .get(j.url, j.dedupeKey, j.source, j.externalId ?? null);
-  return !!row;
+export async function jobExists(j: { url: string; dedupeKey: string; source: string; externalId?: string | null }): Promise<boolean> {
+  const row = await sql`
+    SELECT id FROM jobs WHERE user_id = current_user_id() AND (url = ${j.url} OR dedupe_key = ${j.dedupeKey} OR (source = ${j.source} AND external_id IS NOT NULL AND external_id = ${j.externalId ?? null})) LIMIT 1
+  `;
+  return row.length > 0;
 }
 
 /** Returns the new id, or null if the database rejected it as a duplicate. */
-export function insertJob(j: {
+export async function insertJob(j: {
   source: string;
   externalId?: string | null;
   url: string;
@@ -87,46 +85,31 @@ export function insertJob(j: {
   description?: string | null;
   dedupeKey: string;
   runId?: string;
-}): number | null {
+}): Promise<number | null> {
   try {
-    const res = db()
-      .prepare(
-        `INSERT INTO jobs (source, external_id, url, company, title, location, employment_type, description, status, discovered_at, dedupe_key, run_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?)`,
-      )
-      .run(
-        j.source,
-        j.externalId ?? null,
-        j.url,
-        j.company,
-        j.title,
-        j.location ?? null,
-        j.employmentType ?? null,
-        j.description ?? null,
-        now(),
-        j.dedupeKey,
-        j.runId ?? null,
-      );
-    return Number(res.lastInsertRowid);
+    const rows = await sql`
+      INSERT INTO jobs (user_id, source, external_id, url, company, title, location, employment_type, description, status, discovered_at, dedupe_key, run_id)
+      VALUES (current_user_id(), ${j.source}, ${j.externalId ?? null}, ${j.url}, ${j.company}, ${j.title}, ${j.location ?? null}, ${j.employmentType ?? null}, ${j.description ?? null}, 'new', ${now()}, ${j.dedupeKey}, ${j.runId ?? null})
+      RETURNING id
+    `;
+    return rows[0].id;
   } catch (e) {
-    if (e instanceof Error && /UNIQUE/i.test(e.message)) return null;
+    if (e instanceof Error && /unique/i.test(e.message)) return null;
     throw e;
   }
 }
 
-export function updateJobEvaluation(id: number, e: { score: number; status: JobStatus; reasons: string[]; breakdown: ScoreComponent[] }) {
-  db()
-    .prepare(`UPDATE jobs SET match_score = ?, status = ?, decision_reasons = ?, score_breakdown = ?, evaluated_at = ? WHERE id = ?`)
-    .run(e.score, e.status, JSON.stringify(e.reasons), JSON.stringify(e.breakdown), now(), id);
+export async function updateJobEvaluation(id: number, e: { score: number; status: JobStatus; reasons: string[]; breakdown: ScoreComponent[] }) {
+  await sql`
+    UPDATE jobs SET match_score = ${e.score}, status = ${e.status}, decision_reasons = ${JSON.stringify(e.reasons)}, score_breakdown = ${JSON.stringify(e.breakdown)}, evaluated_at = ${now()} WHERE user_id = current_user_id() AND id = ${id}
+  `;
 }
 
 /** Sweden first, then best score, then newest. Sorted in code so the rule lives in one place (region.ts). */
-export function listJobs(limit = 200, status?: JobStatus): JobRecord[] {
-  const rows = (
-    status
-      ? db().prepare("SELECT * FROM jobs WHERE status = ? ORDER BY id DESC LIMIT 5000").all(status)
-      : db().prepare("SELECT * FROM jobs ORDER BY id DESC LIMIT 5000").all()
-  ) as JobRow[];
+export async function listJobs(limit = 200, status?: JobStatus): Promise<JobRecord[]> {
+  const rows = status
+    ? await sql<JobRow[]>`SELECT * FROM jobs WHERE user_id = current_user_id() AND status = ${status} ORDER BY id DESC LIMIT 5000`
+    : await sql<JobRow[]>`SELECT * FROM jobs WHERE user_id = current_user_id() ORDER BY id DESC LIMIT 5000`;
   return rows
     .map(toJob)
     .sort((a, b) => byHomeMarket({ domestic: isSwedenJob(a), score: a.matchScore, id: a.id }, { domestic: isSwedenJob(b), score: b.matchScore, id: b.id }))
@@ -142,18 +125,17 @@ export type SentApplication = {
   submittedAt: string | null;
 };
 
-export function getSentApplications(): SentApplication[] {
-  const ph = SENT_STATUSES.map(() => "?").join(",");
-  const rows = db()
-    .prepare(`SELECT company, title, url, source, job_external_id, submitted_at FROM applications WHERE status IN (${ph})`)
-    .all(...SENT_STATUSES) as {
+export async function getSentApplications(): Promise<SentApplication[]> {
+  const rows = await sql<{
     company: string;
     title: string;
     url: string;
     source: string;
     job_external_id: string | null;
     submitted_at: string | null;
-  }[];
+  }[]>`
+    SELECT company, title, url, source, job_external_id, submitted_at FROM applications WHERE user_id = current_user_id() AND status = ANY(${SENT_STATUSES})
+  `;
   return rows.map((r) => ({
     company: r.company,
     title: r.title,
@@ -164,17 +146,57 @@ export function getSentApplications(): SentApplication[] {
   }));
 }
 
-export function getJobById(id: number): JobRecord | null {
-  const r = db().prepare("SELECT * FROM jobs WHERE id = ?").get(id) as JobRow | undefined;
-  return r ? toJob(r) : null;
+export async function getJobById(id: number): Promise<JobRecord | null> {
+  const rows = await sql<JobRow[]>`SELECT * FROM jobs WHERE user_id = current_user_id() AND id = ${id}`;
+  return rows[0] ? toJob(rows[0]) : null;
 }
 
 // ---------- runs ----------
 
-export function startRun(id: string, trigger: string) {
-  db().prepare("INSERT INTO runs (id, trigger, started_at, status) VALUES (?, ?, ?, 'running')").run(id, trigger, now());
+export async function startRun(id: string, trigger: string) {
+  await sql`INSERT INTO runs (user_id, id, trigger, started_at, status) VALUES (current_user_id(), ${id}, ${trigger}, ${now()}, 'running')`;
 }
 
-export function finishRun(id: string, status: "completed" | "cancelled" | "failed", stats: unknown) {
-  db().prepare("UPDATE runs SET finished_at = ?, status = ?, stats_json = ? WHERE id = ?").run(now(), status, JSON.stringify(stats), id);
+export async function finishRun(id: string, status: "completed" | "cancelled" | "failed", stats: unknown) {
+  await sql`UPDATE runs SET finished_at = ${now()}, status = ${status}, stats_json = ${JSON.stringify(stats)} WHERE user_id = current_user_id() AND id = ${id}`;
+}
+/** Leave applications and in-progress human reviews intact. Page by ID to avoid a silent row limit. */
+export async function listRescorableJobs(after: number) {
+  const rows = await sql<JobRow[]>`
+    SELECT j.* FROM jobs j
+    WHERE j.user_id = current_user_id() AND j.id > ${after} AND j.status IN ('qualified','skipped')
+      AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.user_id = j.user_id AND a.job_id = j.id)
+    ORDER BY j.id LIMIT 250
+  `;
+  return rows.map(toJob);
+}
+
+export type JobSearch = { query: string; status: string; source: string; saved: boolean; page: number; recommended?:boolean };
+export const PAGE_SIZE = 20;
+
+export async function searchJobs(filters: JobSearch) {
+  const { query, status, source, saved, page, recommended = false } = filters;
+  const rows = await sql<(JobRow & { saved: boolean; total: number })[]>`
+    SELECT j.*, s.id IS NOT NULL AS saved, count(*) OVER() AS total
+    FROM jobs j LEFT JOIN settings s ON s.user_id = j.user_id AND s.key = 'saved_job:' || j.id
+    WHERE j.user_id = current_user_id()
+      AND (${status} = '' OR j.status = ${status})
+      AND (${source} = '' OR j.source = ${source})
+      AND (NOT ${saved} OR s.id IS NOT NULL)
+      AND (NOT ${recommended} OR (j.status='qualified' AND NOT EXISTS
+        (SELECT FROM applications a WHERE a.user_id=j.user_id AND a.job_id=j.id)))
+      AND (${query} = '' OR strpos(lower(concat_ws(' ', j.title, j.company, j.location, j.description)), lower(${query})) > 0)
+    ORDER BY (j.status = 'qualified') DESC, j.match_score DESC NULLS LAST, (${recommended} AND s.id IS NOT NULL) DESC, j.id DESC
+    LIMIT ${PAGE_SIZE} OFFSET ${(page - 1) * PAGE_SIZE}`;
+  return { jobs: rows.map(row => ({ ...toJob(row), saved: row.saved })), total: rows[0]?.total ?? 0 };
+}
+
+export async function setJobSaved(id: number, saved: boolean) {
+  if (saved) {
+    await sql`INSERT INTO settings (user_id, key, value)
+      SELECT user_id, 'saved_job:' || id, 'true' FROM jobs WHERE user_id = current_user_id() AND id = ${id}
+      ON CONFLICT (user_id, key) DO NOTHING`;
+  } else {
+    await sql`DELETE FROM settings WHERE user_id = current_user_id() AND key = ${"saved_job:" + id}`;
+  }
 }

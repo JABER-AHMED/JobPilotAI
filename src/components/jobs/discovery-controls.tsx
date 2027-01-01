@@ -1,12 +1,19 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { runDiscoveryAction } from "@/app/actions";
+import { refreshMatchesAction, runDiscoveryAction } from "@/app/actions";
 import { Button, Card } from "@/components/ui";
 import type { DiscoveryResult } from "@/server/discovery";
 
 export function DiscoveryControls() {
   const [pending, start] = useTransition();
+  const [preview, setPreview] = useState(false);
+  const [summary, setSummary] = useState("");
+  const refresh = (previewOnly: boolean) => start(async () => {
+    const r = await refreshMatchesAction(previewOnly);
+    setPreview(previewOnly && r.changed > 0);
+    setSummary(`${previewOnly ? "Preview" : "Updated"} · ${r.checked} checked · ${r.changed} changes · ${r.promoted} newly qualified · ${r.removed} no longer qualified · ${r.toReview} for review`);
+  });
   const [result, setResult] = useState<DiscoveryResult | null>(null);
 
   return (
@@ -19,8 +26,11 @@ export function DiscoveryControls() {
         >
           {pending ? "Running…" : "Run discovery now"}
         </Button>
-        <p className="text-sm text-muted">Searches enabled sources for your target roles, deduplicates, scores and evaluates every new job.</p>
+        <Button disabled={pending} onClick={() => refresh(true)}>Preview score changes</Button>
+        {preview && <Button disabled={pending} onClick={() => refresh(false)}>Apply changes</Button>}
+        <p className="text-xs text-muted">Rescoring leaves applications and reviews untouched.</p>
       </div>
+      {summary && <p role="status" className="mt-3 text-sm">{summary}</p>}
       {result && (
         <div role="status" className="mt-3 text-sm">
           <p className={result.ok ? "text-success" : "text-danger"}>{result.message}</p>

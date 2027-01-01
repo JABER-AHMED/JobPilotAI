@@ -1,7 +1,10 @@
 import "server-only";
-import { db } from "./db";
+import { sql } from "./pg";
 import { byHomeMarket, isSwedenJob } from "@/lib/engine/region";
+import { SENT_STATUSES } from "@/lib/status";
 import type { ApplicationStatus } from "@/lib/status";
+
+const db = sql;
 
 export type SubmitRow = {
   id: number;
@@ -51,16 +54,18 @@ const toRow = (r: Raw): SubmitRow => ({
   attempts: r.attempts,
 });
 
-export function getSubmitRow(id: number): SubmitRow | null {
-  const r = db().prepare("SELECT * FROM applications WHERE id = ?").get(id) as Raw | undefined;
-  return r ? toRow(r) : null;
+export async function getSubmitRow(id: number): Promise<SubmitRow | null> {
+  const rows = await db<Raw[]>`SELECT * FROM applications WHERE user_id = current_user_id() AND id = ${id}`;
+  return rows[0] ? toRow(rows[0]) : null;
 }
 
 /** Swedish jobs are submitted first, then by score. */
-export function listSubmitRows(status: ApplicationStatus): SubmitRow[] {
-  const rows = db()
-    .prepare("SELECT a.*, j.location AS job_location, j.source AS job_source FROM applications a LEFT JOIN jobs j ON j.id = a.job_id WHERE a.status = ?")
-    .all(status) as (Raw & { job_location: string | null; job_source: string | null })[];
+export async function listSubmitRows(status: ApplicationStatus): Promise<SubmitRow[]> {
+  const rows = await db<(Raw & { job_location: string | null; job_source: string | null })[]>`
+    SELECT a.*, j.location AS job_location, j.source AS job_source
+    FROM applications a LEFT JOIN jobs j ON j.id = a.job_id AND j.user_id = a.user_id
+    WHERE a.user_id = current_user_id() AND a.status = ${status}
+  `;
   return rows
     .map((r) => ({ row: toRow(r), domestic: isSwedenJob({ source: r.job_source ?? "", location: r.job_location }) }))
     .sort((a, b) => byHomeMarket({ domestic: a.domestic, score: a.row.matchScore, id: -a.row.id }, { domestic: b.domestic, score: b.row.matchScore, id: -b.row.id }))
@@ -68,83 +73,75 @@ export function listSubmitRows(status: ApplicationStatus): SubmitRow[] {
 }
 
 /** Atomic compare-and-set: only one worker can move an application into 'submitting'. */
-export function claimApplication(id: number): boolean {
-  const res = db()
-    .prepare("UPDATE applications SET status = 'submitting', attempts = attempts + 1 WHERE id = ? AND status IN ('prepared','awaiting_approval')")
-    .run(id);
-  return Number(res.changes) === 1;
+export async function claimApplication(id: number, expectedCvPath: string | null): Promise<boolean> {
+  const res = await db`
+    UPDATE applications SET status = 'submitting', attempts = attempts + 1 WHERE user_id = current_user_id() AND id = ${id} AND status IN ('prepared','awaiting_approval')
+      AND (documents_json::jsonb -> 0 ->> 'path') IS NOT DISTINCT FROM ${expectedCvPath}::text
+  `;
+  return res.count > 0;
 }
 
-export function setApplicationStatus(id: number, status: ApplicationStatus, reason: string | null) {
-  db().prepare("UPDATE applications SET status = ?, status_reason = ? WHERE id = ?").run(status, reason, id);
+export async function setApplicationStatus(id: number, status: ApplicationStatus, reason: string | null) {
+  await db`UPDATE applications SET status = ${status}, status_reason = ${reason} WHERE user_id = current_user_id() AND id = ${id} AND status NOT IN ('applied', 'submitted_uncertain')`;
 }
 
-export function recordSubmission(
+export async function recordSubmission(
   id: number,
   jobId: number | null,
   r: { status: "applied" | "submitted_uncertain"; reason: string | null; confirmationText: string | null; confirmationNumber: string | null },
 ) {
-  const d = db();
-  d.exec("BEGIN IMMEDIATE");
-  try {
-    d.prepare(
-      "UPDATE applications SET status = ?, status_reason = ?, confirmation_text = ?, confirmation_number = ?, submitted_at = ? WHERE id = ?",
-    ).run(r.status, r.reason, r.confirmationText, r.confirmationNumber, new Date().toISOString(), id);
-    if (jobId !== null) d.prepare("UPDATE jobs SET status = 'applied' WHERE id = ?").run(jobId);
-    d.exec("COMMIT");
-  } catch (e) {
-    d.exec("ROLLBACK");
-    throw e;
-  }
+  await sql.begin(async (tx) => {
+    await tx`
+      UPDATE applications SET status = ${r.status}, status_reason = ${r.reason}, confirmation_text = ${r.confirmationText},
+        confirmation_number = ${r.confirmationNumber}, submitted_at = ${new Date().toISOString()} WHERE user_id = current_user_id() AND id = ${id}
+    `;
+    if (jobId !== null) await tx`UPDATE jobs SET status = 'applied' WHERE user_id = current_user_id() AND id = ${jobId}`;
+  });
 }
 
 /** Crash recovery: a row stuck in 'submitting' may or may not have been sent, so it is never retried. */
-export function recoverStaleSubmissions(): number {
-  const res = db()
-    .prepare(
-      `UPDATE applications SET status = 'submitted_uncertain', submitted_at = ?, status_reason = 'Interrupted while submitting; verify manually'
-       WHERE status = 'submitting'`,
-    )
-    .run(new Date().toISOString());
-  return Number(res.changes);
+export async function recoverStaleSubmissions(): Promise<number> {
+  const res = await db`
+    UPDATE applications SET status = 'submitted_uncertain', submitted_at = ${new Date().toISOString()}, status_reason = 'Interrupted while submitting; verify manually'
+    WHERE user_id = current_user_id() AND status = 'submitting'
+  `;
+  return res.count;
 }
 
-export function listSubmittedSince(iso: string): { company: string; title: string; verified: boolean }[] {
-  const rows = db()
-    .prepare("SELECT company, title, status FROM applications WHERE status IN ('applied','submitted_uncertain') AND submitted_at >= ? ORDER BY submitted_at")
-    .all(iso) as { company: string; title: string; status: string }[];
+export async function listSubmittedSince(iso: string): Promise<{ company: string; title: string; verified: boolean }[]> {
+  const rows = await db<{ company: string; title: string; status: string }[]>`
+    SELECT company, title, status FROM applications WHERE user_id = current_user_id() AND status = ANY(${SENT_STATUSES}) AND submitted_at >= ${iso} ORDER BY submitted_at
+  `;
   return rows.map((r) => ({ company: r.company, title: r.title, verified: r.status === "applied" }));
 }
 
-export function listReviewSince(iso: string): { company: string; reason: string }[] {
-  const rows = db()
-    .prepare("SELECT DISTINCT title, reason FROM review_queue WHERE created_at >= ? ORDER BY id")
-    .all(iso) as { title: string; reason: string }[];
+export async function listReviewSince(iso: string): Promise<{ company: string; reason: string }[]> {
+  const rows = await db<{ title: string; reason: string }[]>`
+    SELECT title, reason FROM review_queue WHERE user_id = current_user_id() AND created_at >= ${iso} GROUP BY title, reason ORDER BY MIN(id)
+  `;
   return rows.map((r) => ({ company: r.title.split(" — ")[0], reason: r.reason }));
 }
 
 /** After the user resolves a review item, re-queue its application once no open items remain. */
-export function requeueAfterReview(reviewId: number): boolean {
-  const d = db();
-  const item = d.prepare("SELECT application_id, job_id FROM review_queue WHERE id = ?").get(reviewId) as
-    | { application_id: number | null; job_id: number | null }
-    | undefined;
-  if (!item?.application_id) return false;
-  const open = d.prepare("SELECT COUNT(*) AS n FROM review_queue WHERE application_id = ? AND status = 'open'").get(item.application_id) as { n: number };
-  if (open.n > 0) return false;
-  const res = d
-    .prepare("UPDATE applications SET status = 'prepared', status_reason = NULL, attempts = 0 WHERE id = ? AND status = 'skipped_manual_review'")
-    .run(item.application_id);
-  if (Number(res.changes) === 1 && item.job_id) d.prepare("UPDATE jobs SET status = 'qualified' WHERE id = ?").run(item.job_id);
-  return Number(res.changes) === 1;
+export async function requeueAfterReview(reviewId: number): Promise<boolean> {
+  const itemRows = await db`SELECT application_id, job_id FROM review_queue WHERE user_id = current_user_id() AND id = ${reviewId}`;
+  const item = itemRows as unknown as { application_id: number | null; job_id: number | null }[] | undefined;
+  if (!item?.[0]?.application_id) return false;
+  const openRows = await db`SELECT COUNT(*)::int AS n FROM review_queue WHERE user_id = current_user_id() AND application_id = ${item[0].application_id} AND status = 'open'`;
+  const open = openRows as unknown as { n: number }[];
+  if ((open[0]?.n ?? 0) > 0) return false;
+  const res = await db`
+    UPDATE applications SET status = 'prepared', status_reason = NULL, attempts = 0 WHERE user_id = current_user_id() AND id = ${item[0].application_id} AND status = 'skipped_manual_review'
+  `;
+  if (res.count === 1 && item[0].job_id) await db`UPDATE jobs SET status = 'qualified' WHERE user_id = current_user_id() AND id = ${item[0].job_id}`;
+  return res.count === 1;
 }
 
-export function getLatestReport(): unknown | null {
-  const r = db().prepare("SELECT stats_json FROM runs WHERE trigger LIKE 'agent:%' AND stats_json IS NOT NULL ORDER BY started_at DESC LIMIT 1").get() as
-    | { stats_json: string }
-    | undefined;
+export async function getLatestReport(): Promise<unknown | null> {
+  const rows = await db`SELECT stats_json FROM runs WHERE user_id = current_user_id() AND trigger LIKE 'agent:%' AND stats_json IS NOT NULL ORDER BY started_at DESC LIMIT 1`;
+  const typedRows = rows as unknown as { stats_json: string }[] | undefined;
   try {
-    return r ? JSON.parse(r.stats_json) : null;
+    return typedRows?.[0] ? JSON.parse(typedRows[0].stats_json) : null;
   } catch {
     return null;
   }

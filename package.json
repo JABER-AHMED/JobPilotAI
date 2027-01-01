@@ -5,13 +5,27 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "postbuild": "node scripts/check-build.mjs",
     "start": "next start",
     "lint": "eslint",
-    "test": "tsx --conditions=react-server --test tests/*.test.ts tests/*.test.mts"
+    "test": "node scripts/test.mjs",
+    "test:portal": "node scripts/test.mjs --portal",
+    "ai:check": "node --env-file-if-exists=.env.local scripts/check-anthropic.mjs",
+    "vercel:verify": "node scripts/vercel-runtime.mjs --verify",
+    "typecheck": "tsc --noEmit",
+    "db:upgrade": "node --env-file-if-exists=.env.local scripts/upgrade.mjs",
+    "invite": "node --env-file-if-exists=.env.local scripts/invite.mjs",
+    "test:matching": "node --import tsx --conditions=react-server --test tests/matching.test.mts",
+    "db:import": "node --env-file-if-exists=.env.local --import tsx scripts/migrate-sqlite-to-pg.ts"
   },
   "dependencies": {
+    "@sparticuz/chromium": "158.0.1",
+    "bcryptjs": "^3.0.3",
+    "jose": "^6.3.1",
     "next": "16.5.0",
+    "pg": "^8.11.3",
     "playwright-core": "^1.65.2",
+    "postgres": "^4.3.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "server-only": "^0.0.1",
@@ -19,7 +33,9 @@
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",
+    "@types/bcryptjs": "^2.4.6",
     "@types/node": "^25.9.12",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^10",

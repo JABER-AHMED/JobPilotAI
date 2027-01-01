@@ -1,31 +1,47 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { LoginLimiter, SESSION_COOKIE, SESSION_TTL_SECONDS, authSecret, createSession, passwordMatches } from "@/lib/auth/session";
+import { SESSION_COOKIE, SESSION_TTL_SECONDS, createSession, verifyPassword, getSession } from "@/lib/auth/session";
+import { z } from "zod";
+import { pool } from "@/server/pg";
+import { configured, registerAccount, registrationMode, reserveAttempt, resetAttempts } from "@/server/access";
 
-const g = globalThis as unknown as { __jpLoginLimiter?: LoginLimiter };
-const limiter = (g.__jpLoginLimiter ??= new LoginLimiter());
-
-const redirect = (to: string) => new NextResponse(null, { status: 303, headers: { Location: to } });
+const redirect = (to: string) => new NextResponse(null, {status:303,headers:{Location:to,"Cache-Control":"no-store"}});
 
 export async function POST(request: NextRequest) {
-  const expected = process.env.APP_PASSWORD;
-  if (!expected) return redirect("/"); // auth disabled (development)
-  if (limiter.locked()) return redirect("/login?error=locked");
+  if (!configured()) return new NextResponse("Account service unavailable", {status:503});
+  if (request.headers.get("sec-fetch-site") === "cross-site") return new NextResponse(null,{status:403});
+  if (await getSession()) return redirect("/");
 
   const form = await request.formData().catch(() => null);
-  const input = String(form?.get("password") ?? "");
-  if (!(await passwordMatches(input, expected))) {
-    limiter.fail();
-    await new Promise((r) => setTimeout(r, 750));
-    return redirect("/login?error=invalid");
+  const email = String(form?.get("email") ?? "").trim().toLowerCase();
+  const password = String(form?.get("password") ?? "");
+  const register = form?.get("register") === "true";
+  const page = register ? "/register" : "/login";
+  if (!email || !password) return redirect(page + "?error=missing_credentials");
+  if (register && registrationMode() === "closed") return redirect("/register");
+  if (register && (!z.email().max(254).safeParse(email).success || password.length < 12 || Buffer.byteLength(password) > 72))
+    return redirect("/register?error=invalid_registration");
+
+  try {
+    if (!await reserveAttempt(email,register)) return redirect(page + "?error=locked");
+    let user;
+    if (register) {
+      user = await registerAccount(email,password,String(form?.get("invitation") ?? ""));
+      if (!user) return redirect(registrationMode() === "invite" ? "/register?error=invitation" : "/login?error=exists");
+    } else {
+      const [account] = await pool()`SELECT id, email, password_hash FROM users WHERE email = ${email}`;
+      const valid = await verifyPassword(password,account?.password_hash ?? "$2b$12$" + ".".repeat(53));
+      if (!account || !valid) return redirect("/login?error=invalid");
+      user = account;
+    }
+    await resetAttempts(email,register);
+    const token = await createSession(user.id,user.email);
+    const res = redirect("/");
+    res.cookies.set(SESSION_COOKIE, token, {
+      httpOnly:true, sameSite:"lax", path:"/", maxAge:SESSION_TTL_SECONDS,
+      secure:process.env.NODE_ENV === "production" && process.env.INSECURE_COOKIES !== "1",
+    });
+    return res;
+  } catch {
+    return new NextResponse("Account service unavailable. Check database access and migrations.",{status:503});
   }
-  limiter.reset();
-  const res = redirect("/");
-  res.cookies.set(SESSION_COOKIE, await createSession(authSecret() ?? expected), {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production" && process.env.INSECURE_COOKIES !== "1",
-    path: "/",
-    maxAge: SESSION_TTL_SECONDS,
-  });
-  return res;
 }

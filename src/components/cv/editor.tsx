@@ -1,5 +1,6 @@
 "use client";
 
+import { RewritePanel } from "./rewrite-panel";
 import { useDeferredValue, useMemo, useState, useTransition, type ReactNode } from "react";
 import { publishCvDocAction, saveCvDocAction } from "@/app/actions";
 import { AtsPanel } from "@/components/cv/ats-panel";
@@ -66,11 +67,11 @@ function move<T>(arr: T[], i: number, dir: -1 | 1) {
   [arr[i], arr[j]] = [arr[j], arr[i]];
 }
 
-export function CvEditor({ id, initial }: { id: number; initial: { name: string; template: TemplateId; data: CvData } }) {
+export function CvEditor({ id, initial, jobId, ai, initialJobText = "" }: { jobId?: number; ai?: boolean; initialJobText?: string; id: number; initial: { name: string; template: TemplateId; data: CvData } }) {
   const [name, setName] = useState(initial.name);
   const [template, setTemplate] = useState<TemplateId>(initial.template);
   const [data, setData] = useState<CvData>(initial.data);
-  const [jobText, setJobText] = useState("");
+  const [jobText, setJobText] = useState(initialJobText);
   const [tab, setTab] = useState<"preview" | "ats">("preview");
   const [makeDefault, setMakeDefault] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -118,7 +119,7 @@ export function CvEditor({ id, initial }: { id: number; initial: { name: string;
 
   return (
     <div className="space-y-6">
-      {/* Toolbar */}
+      {jobId && <RewritePanel {...{ jobId, id, data, edit, ai, dirty }} />}
       <div className="card-shadow flex flex-wrap items-end gap-3 rounded-2xl border border-border bg-surface p-4">
         <F label="CV name" className="min-w-52 flex-1">
           <input

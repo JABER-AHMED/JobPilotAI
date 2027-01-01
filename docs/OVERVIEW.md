@@ -11,12 +11,13 @@ Job seekers who apply to many roles and want to save time without losing control
 ## What it does
 
 1. **Finds jobs** from Platsbanken (Sweden's national job board, via Arbetsförmedlingen), Remotive and Arbeitnow, plus jobs you add manually. LinkedIn, Indeed and similar sites are deliberately not used: they have no public job API and forbid automated scraping and applying.
-2. **Scores each job** from 0 to 100 against your target roles, skills, location, experience and employment type. Only jobs at or above your minimum score (default 80) go forward.
+2. **Scores each job** from 0 to 100 against your target roles, skills, location, experience and employment type. Only jobs at or above your minimum score (default 70) go forward.
 3. **Skips unsuitable jobs** automatically (wrong location, wrong type, red flags in the posting).
 4. **Prepares the application**: picks the best CV, writes a cover letter, and answers form questions from your saved profile.
 5. **Checks everything before submitting**: required information present, CV file exists, no made-up claims.
 6. **Submits and verifies**: fills in the employer's web form, submits, and looks for a confirmation message.
-7. **Reports**: a daily summary of what was found, applied to, skipped, and what needs you.
+7. **Tracks outcomes** from confirmed applications to interviews and offers.
+8. **Reports**: a daily summary of what was found, applied to, skipped, and what needs you.
 
 ## The three modes
 
@@ -28,7 +29,7 @@ Job seekers who apply to many roles and want to save time without losing control
 
 ## Your limits (defaults)
 
-10 applications per day, 50 per week, at most 3 per company per week, 1 per role at the same company, minimum match score 80. All are editable.
+10 applications per day, 50 per week, at most 3 per company per week, 1 per role at the same company, minimum match score 70. All are editable.
 
 ## What it will never do
 
@@ -52,7 +53,7 @@ Every decision (discovered, scored, skipped, validated, submitted, confirmed, bl
 
 ## Current scope and limits
 
-- Single user. Runs on your own computer, or on a private server behind a password login (see docs/DEPLOY.md).
+- Separate accounts. Runs on your own computer or on a private server (see docs/DEPLOY.md).
 - Supports simple single-page application forms. Multi-step and account-based portals go to manual review.
 - Real submission is **off** until you enable it, and has only been tested on a local test form, not on live employer sites. Start in Approval mode.
 - You remain responsible for the truthfulness of your profile and for complying with each site's terms.

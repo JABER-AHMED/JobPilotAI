@@ -15,7 +15,7 @@ const NUMBERS: { name: keyof AutomationSettings; label: string; help?: string }[
   { name: "maxPerRoleCompany", label: "Maximum applications per role/company combination" },
 ];
 
-export function AutomationForm({ initial }: { initial: AutomationSettings }) {
+export function AutomationForm({ initial, hosted }: { initial: AutomationSettings; hosted: boolean }) {
   const [state, action, pending] = useActionState(saveAutomationAction, initialFormState);
   const err = (n: string) => state.errors?.[n];
 
@@ -25,8 +25,8 @@ export function AutomationForm({ initial }: { initial: AutomationSettings }) {
         <Field label="Mode" name="mode" error={err("mode")}>
           <select id="mode" name="mode" defaultValue={initial.mode} className={inputClass}>
             <option value="manual">Manual — prepare only, never submit</option>
-            <option value="approval">Approval — ask before submitting</option>
-            <option value="autonomous">Autonomous — submit qualifying applications</option>
+            {!hosted && <option value="approval">Approval — ask before submitting</option>}
+            {!hosted && <option value="autonomous">Autonomous — submit qualifying applications</option>}
           </select>
         </Field>
       </Card>
@@ -55,6 +55,17 @@ export function AutomationForm({ initial }: { initial: AutomationSettings }) {
         </div>
       </Card>
 
+      <Card title="Job sources" description="Pause individual sources without removing saved jobs. Searches rotate through your target roles.">
+        <div className="flex flex-wrap gap-5">
+          {(["jobtech", "remotive", "arbeitnow"] as const).map((id, i) => (
+            <label key={id} className="flex items-center gap-2 text-sm">
+              <input type="checkbox" name="sources" value={id} defaultChecked={!initial.disabledSources.includes(id)} />
+              {["Platsbanken", "Remotive", "Arbeitnow"][i]}
+            </label>
+          ))}
+        </div>
+      </Card>
+
       <Card title="Schedule">
         <div className="flex flex-wrap items-end gap-6">
           <label className="flex items-center gap-2 text-sm">
@@ -63,9 +74,12 @@ export function AutomationForm({ initial }: { initial: AutomationSettings }) {
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" name="weekdaysOnly" defaultChecked={initial.weekdaysOnly} /> Weekdays only
           </label>
-          <Field label="Start time" name="scheduleTime" error={err("scheduleTime")}>
+          {hosted ? <>
+            <input type="hidden" name="scheduleTime" value={initial.scheduleTime} />
+            <p className="text-sm text-muted">Daily discovery runs during the 08:00 UTC hour if enabled by the host for your account. Applications stay manual.</p>
+          </> : <Field label="Start time" name="scheduleTime" error={err("scheduleTime")}>
             <input id="scheduleTime" name="scheduleTime" type="time" defaultValue={initial.scheduleTime} className={inputClass} />
-          </Field>
+          </Field>}
         </div>
       </Card>
 

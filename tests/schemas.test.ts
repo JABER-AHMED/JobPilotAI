@@ -17,8 +17,8 @@ test("profile rejects invalid email, url and years", () => {
 
 test("default limits match the spec", () => {
   const d = DEFAULT_AUTOMATION_SETTINGS;
-  assert.deepEqual([d.maxPerDay, d.maxPerWeek, d.minMatchScore, d.maxPerCompanyPerWeek, d.maxPerRoleCompany], [10, 50, 80, 3, 1]);
-  assert.equal(d.mode, "autonomous");
+  assert.deepEqual([d.maxPerDay, d.maxPerWeek, d.minMatchScore, d.maxPerCompanyPerWeek, d.maxPerRoleCompany], [10, 50, 70, 3, 1]);
+  assert.equal(d.mode, "approval");
   assert.equal(automationSettingsSchema.safeParse(d).success, true);
 });
 

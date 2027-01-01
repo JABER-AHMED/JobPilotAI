@@ -1,64 +1,59 @@
-/**
- * Single-user session tokens: `<expiresAtSeconds>.<hmacSha256Hex>`. Web Crypto only, so it works in proxy and route handlers.
- * The signing key is AUTH_SECRET, falling back to APP_PASSWORD (changing either invalidates all sessions).
- */
+import "server-only";
+import { SignJWT, jwtVerify } from "jose";
+import { cookies } from "next/headers";
+import bcrypt from "bcryptjs";
+
 export const SESSION_COOKIE = "jp_session";
-export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7;
+export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
 
 const enc = new TextEncoder();
 
-export function authSecret(): string | null {
-  return process.env.AUTH_SECRET || process.env.APP_PASSWORD || null;
+function getSecret(): Uint8Array {
+  const secret = process.env.AUTH_SECRET;
+  if (!secret || (process.env.NODE_ENV === "production" && enc.encode(secret.trim()).length < 32))
+    throw new Error("AUTH_SECRET is missing or too short");
+  return enc.encode(secret);
 }
 
-async function hmacHex(data: string, secret: string): Promise<string> {
-  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const sig = await crypto.subtle.sign("HMAC", key, enc.encode(data));
-  return Array.from(new Uint8Array(sig), (b) => b.toString(16).padStart(2, "0")).join("");
+export interface SessionPayload {
+  userId: string;
+  email: string;
+  iat: number;
+  exp: number;
 }
 
-/** Constant-time string comparison. */
-function safeEqual(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
+export async function createSession(userId: string, email: string): Promise<string> {
+  const token = await new SignJWT({ userId, email })
+    .setProtectedHeader({ alg: "HS256" })
+    .setIssuedAt()
+    .setExpirationTime(`${SESSION_TTL_SECONDS}s`)
+    .sign(getSecret());
+  return token;
 }
 
-export async function createSession(secret: string, nowMs = Date.now()): Promise<string> {
-  const exp = Math.floor(nowMs / 1000) + SESSION_TTL_SECONDS;
-  return `${exp}.${await hmacHex(String(exp), secret)}`;
-}
-
-export async function verifySession(token: string | undefined, secret: string, nowMs = Date.now()): Promise<boolean> {
-  if (!token) return false;
-  const [exp, sig, ...rest] = token.split(".");
-  if (!exp || !sig || rest.length || !/^\d+$/.test(exp)) return false;
-  if (Number(exp) * 1000 < nowMs) return false;
-  return safeEqual(sig, await hmacHex(exp, secret));
-}
-
-/** Compares via HMAC digests so length and timing do not leak the password. */
-export async function passwordMatches(input: string, expected: string): Promise<boolean> {
-  return safeEqual(await hmacHex(input, "pw-compare"), await hmacHex(expected, "pw-compare"));
-}
-
-/** Global (single-user) brute-force lockout: after `max` failures within `windowMs`, all logins are refused. */
-export class LoginLimiter {
-  private failures: number[] = [];
-  constructor(private max = 5, private windowMs = 15 * 60_000) {}
-  private prune(now: number) {
-    this.failures = this.failures.filter((t) => now - t < this.windowMs);
+export async function verifySession(token: string | undefined): Promise<SessionPayload | null> {
+  if (!token) return null;
+  try {
+    const { payload } = await jwtVerify(token, getSecret());
+    if (typeof payload.userId !== "string" || typeof payload.email !== "string" ||
+        typeof payload.iat !== "number" || typeof payload.exp !== "number") return null;
+    return { userId: payload.userId, email: payload.email, iat: payload.iat, exp: payload.exp };
+  } catch {
+    return null;
   }
-  locked(now = Date.now()): boolean {
-    this.prune(now);
-    return this.failures.length >= this.max;
-  }
-  fail(now = Date.now()) {
-    this.prune(now);
-    this.failures.push(now);
-  }
-  reset() {
-    this.failures = [];
-  }
+}
+
+export async function getSession(): Promise<SessionPayload | null> {
+  const cookieStore = await cookies();
+  const token = cookieStore.get(SESSION_COOKIE)?.value;
+  return verifySession(token);
+}
+
+export async function hashPassword(password: string): Promise<string> {
+  const rounds = Number(process.env.BCRYPT_ROUNDS) || 12;
+  return bcrypt.hash(password, rounds);
+}
+
+export async function verifyPassword(password: string, hash: string): Promise<boolean> {
+  return bcrypt.compare(password, hash);
 }

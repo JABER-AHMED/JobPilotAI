@@ -9,3 +9,7 @@ docs
 tsconfig.tsbuildinfo
 .qodo
 .DS_Store
+5
+*.dump
+*.backup
+*.pdf

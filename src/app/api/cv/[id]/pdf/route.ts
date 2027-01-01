@@ -3,7 +3,7 @@ import { pdfFileName, renderCvPdf } from "@/server/cv-pdf";
 
 export async function GET(_req: Request, ctx: RouteContext<"/api/cv/[id]/pdf">) {
   const { id } = await ctx.params;
-  const doc = Number.isInteger(Number(id)) ? getCvDoc(Number(id)) : null;
+  const doc = Number.isInteger(Number(id)) ? await getCvDoc(Number(id)) : null;
   if (!doc) return new Response("Not found", { status: 404 });
   try {
     const pdf = await renderCvPdf(doc);

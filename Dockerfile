@@ -1,10 +1,9 @@
 # syntax=docker/dockerfile:1
-FROM node:25-bookworm-slim
+FROM node:24-bookworm-slim
 
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \
-    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
-    DATABASE_PATH=/app/data/jobpilot.db
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
 WORKDIR /app
 
@@ -13,7 +12,8 @@ COPY package.json package-lock.json ./
 RUN npm ci --include=dev
 
 # System libraries + Chromium for real application submission.
-RUN npx playwright-core install --with-deps chromium chromium-headless-shell \
+RUN apt-get update && apt-get install -y --no-install-recommends postgresql-client \
+    && npx playwright-core install --with-deps chromium chromium-headless-shell \
     && rm -rf /var/lib/apt/lists/*
 
 COPY . .

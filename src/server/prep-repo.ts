@@ -1,33 +1,31 @@
 import "server-only";
-import { db } from "./db";
+import { sql } from "./pg";
 import type { Cv } from "@/lib/prep/cv";
 import type { ApplicationStatus } from "@/lib/status";
 
-type CvRow = { id: number; name: string; version: number; file_path: string; text: string; is_default: number };
-const toCv = (r: CvRow): Cv => ({ id: r.id, name: r.name, version: r.version, filePath: r.file_path, text: r.text, isDefault: r.is_default === 1 });
+type CvRow = { id: number; name: string; version: number; file_path: string; text: string; is_default: boolean };
+const toCv = (r: CvRow): Cv => ({ id: r.id, name: r.name, version: r.version, filePath: r.file_path, text: r.text, isDefault: r.is_default });
 
-export function listCvs(): Cv[] {
-  return (db().prepare("SELECT * FROM cvs ORDER BY name COLLATE NOCASE, version DESC").all() as CvRow[]).map(toCv);
+export async function listCvs(): Promise<Cv[]> {
+  const rows = await sql<CvRow[]>`SELECT * FROM cvs WHERE user_id = current_user_id() ORDER BY name COLLATE "C", version DESC`;
+  return rows.map(toCv);
 }
 
-export function saveCv(c: { name: string; version: number; filePath: string; text: string; isDefault: boolean }) {
-  const d = db();
-  d.exec("BEGIN IMMEDIATE");
-  try {
-    if (c.isDefault) d.exec("UPDATE cvs SET is_default = 0");
-    d.prepare(
-      `INSERT INTO cvs (name, version, file_path, text, is_default, created_at) VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT(name, version) DO UPDATE SET file_path = excluded.file_path, text = excluded.text, is_default = excluded.is_default`,
-    ).run(c.name, c.version, c.filePath, c.text, c.isDefault ? 1 : 0, new Date().toISOString());
-    d.exec("COMMIT");
-  } catch (e) {
-    d.exec("ROLLBACK");
-    throw e;
-  }
+export async function saveCv(c: { name: string; version: number; filePath: string; text: string; isDefault: boolean }) {
+  await sql.begin(async (tx) => {
+    if (c.isDefault) {
+      await tx`UPDATE cvs SET is_default = false WHERE user_id = current_user_id()`;
+    }
+    await tx`
+      INSERT INTO cvs (user_id, name, version, file_path, text, is_default, created_at)
+      VALUES (current_user_id(), ${c.name}, ${c.version}, ${c.filePath}, ${c.text}, ${c.isDefault}, ${new Date().toISOString()})
+      ON CONFLICT (user_id, name, version) DO UPDATE SET file_path = EXCLUDED.file_path, text = EXCLUDED.text, is_default = EXCLUDED.is_default
+    `;
+  });
 }
 
-export function deleteCv(id: number) {
-  db().prepare("DELETE FROM cvs WHERE id = ?").run(id);
+export async function deleteCv(id: number) {
+  await sql`DELETE FROM cvs WHERE user_id = current_user_id() AND id = ${id}`;
 }
 
 export type ApplicationRecord = {
@@ -84,15 +82,16 @@ function toApp(r: AppRow): ApplicationRecord {
   };
 }
 
-export function listApplications(limit = 100): ApplicationRecord[] {
-  return (db().prepare("SELECT * FROM applications ORDER BY id DESC LIMIT ?").all(limit) as AppRow[]).map(toApp);
+export async function listApplications(limit = 100): Promise<ApplicationRecord[]> {
+  const rows = await sql<AppRow[]>`SELECT * FROM applications WHERE user_id = current_user_id() ORDER BY id DESC LIMIT ${limit}`;
+  return rows.map(toApp);
 }
 
-export function getApplicationByJob(jobId: number): ApplicationRecord | null {
-  const r = db().prepare("SELECT * FROM applications WHERE job_id = ?").get(jobId) as AppRow | undefined;
-  return r ? toApp(r) : null;
+export async function getApplicationByJob(jobId: number): Promise<ApplicationRecord | null> {
+  const rows = await sql<AppRow[]>`SELECT * FROM applications WHERE user_id = current_user_id() AND job_id = ${jobId}`;
+  return rows[0] ? toApp(rows[0]) : null;
 }
 
-export function setJobStatus(id: number, status: string) {
-  db().prepare("UPDATE jobs SET status = ? WHERE id = ?").run(status, id);
+export async function setJobStatus(id: number, status: string) {
+  await sql`UPDATE jobs SET status = ${status} WHERE user_id = current_user_id() AND id = ${id}`;
 }

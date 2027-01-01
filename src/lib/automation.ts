@@ -29,6 +29,8 @@ export const NAV_ITEMS = [
   { href: "/", label: "Dashboard", icon: "▦" },
   { href: "/jobs", label: "Jobs", icon: "⌕" },
   { href: "/applications", label: "Applications", icon: "✉" },
+  { href: "/insights", label: "Insights", icon: "↗" },
+  { href: "/network", label: "Network", icon: "◎" },
   { href: "/cv-builder", label: "CV Builder", icon: "▤" },
   { href: "/review-queue", label: "Manual Review", icon: "⚠" },
   { href: "/audit-log", label: "Audit Log", icon: "≡" },

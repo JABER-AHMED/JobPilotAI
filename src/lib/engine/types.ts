@@ -33,6 +33,7 @@ export type ScoreSignals = {
   employmentOk: boolean;
   skillsOk: boolean;
   skillsMatched: string[];
+  requirementGaps: string[];
   requiredYears: number | null;
   experience: "ok" | "too_high" | "unknown";
 };

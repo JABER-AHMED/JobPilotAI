@@ -5,7 +5,7 @@ import { runAgentAction } from "@/app/actions";
 import { Icon } from "@/components/ui/icons";
 
 /** The page's main call to action. Lives on the gradient hero, so it is a white button. */
-export function RunAgentButton() {
+export function RunAgentButton({ hosted }: { hosted: boolean }) {
   const [pending, start] = useTransition();
   const [message, setMessage] = useState("");
 
@@ -30,10 +30,10 @@ export function RunAgentButton() {
         ) : (
           <Icon name="play" className="size-4 fill-current" />
         )}
-        {pending ? "Agent running…" : "Run agent now"}
+        {pending ? "Agent running…" : hosted ? "Discover jobs" : "Run agent now"}
       </button>
       <p role="status" className="max-w-xs text-xs text-white/80 lg:text-right">
-        {message || "Discover → prepare → submit or ask → verify → report"}
+        {message || (hosted ? "Find matches and review them in Jobs." : "Discover → prepare → submit or ask → verify → report")}
       </p>
     </div>
   );

@@ -1,29 +1,34 @@
-import { NextResponse, type NextRequest } from "next/server";
-import { SESSION_COOKIE, authSecret, verifySession } from "@/lib/auth/session";
+import { NextResponse } from "next/server";
+import type { NextRequest } from "next/server";
+import { verifySession } from "@/lib/auth/session";
 
-const redirect = (request: NextRequest, to: string) => NextResponse.redirect(new URL(to, request.url), 303);
 
-/**
- * Login gate. Everything requires a valid session except: GET /login, POST /api/login, and /api/health (excluded by matcher).
- * Unauthenticated server-action POSTs are rejected too, because actions are only reachable through this proxy.
- * Production without APP_PASSWORD fails closed; development without it is open (localhost use).
- */
+const PUBLIC_PATHS = ["/demo", "/login", "/register", "/api/login", "/api/logout", "/api/health", "/api/cron/discovery", "/favicon.ico"];
+const PUBLIC_PREFIXES = ["/_next", "/static", "/images"];
+
 export async function proxy(request: NextRequest) {
-  const password = process.env.APP_PASSWORD;
-  if (!password) {
-    if (process.env.NODE_ENV !== "production") return NextResponse.next();
-    return new NextResponse("APP_PASSWORD is not configured. Set it in the environment and restart.", { status: 503 });
-  }
   const { pathname } = request.nextUrl;
-  if (request.method === "GET" && pathname === "/login") return NextResponse.next();
-  if (request.method === "POST" && pathname === "/api/login") return NextResponse.next();
 
-  if (await verifySession(request.cookies.get(SESSION_COOKIE)?.value, authSecret() ?? password)) return NextResponse.next();
+  // Allow public paths
+  if (PUBLIC_PATHS.includes(pathname) || PUBLIC_PREFIXES.some(p => pathname.startsWith(p))) {
+    return NextResponse.next();
+  }
 
-  if (request.method === "GET" && !pathname.startsWith("/api/")) return redirect(request, "/login");
-  return new NextResponse("Unauthorized", { status: 401 });
+  // Check session
+  const token = request.cookies.get("jp_session")?.value;
+  const payload = await verifySession(token);
+
+  if (!payload?.userId) {
+    const loginUrl = new URL("/login", request.url);
+    loginUrl.searchParams.set("redirect", pathname);
+    return NextResponse.redirect(loginUrl);
+  }
+
+  return NextResponse.next();
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|api/health).*)"],
+  matcher: [
+    "/((?!_next/static|_next/image|favicon.ico|.*\\.png$).*)",
+  ],
 };

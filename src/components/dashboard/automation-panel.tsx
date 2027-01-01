@@ -14,12 +14,13 @@ const MODES: { id: AutomationMode; label: string; icon: IconName }[] = [
 ];
 
 export type AutomationPanelProps = {
+  hosted: boolean;
   mode: AutomationMode;
   agent: AgentStatus;
   allPaused: boolean;
 };
 
-export function AutomationPanel({ mode, agent, allPaused }: AutomationPanelProps) {
+export function AutomationPanel({ mode, agent, allPaused, hosted }: AutomationPanelProps) {
   const [pending, start] = useTransition();
   const meta = MODE_META[mode];
   const submitting = mode === "autonomous" && !allPaused && agent !== "paused";
@@ -27,6 +28,7 @@ export function AutomationPanel({ mode, agent, allPaused }: AutomationPanelProps
 
   return (
     <Card title="Agent controls" description="Decide how much the agent may do on its own." className="flex h-full flex-col">
+      {hosted ? <p className="text-sm">Manual mode · Choose a job to prepare, then apply on the employer’s website.</p> :
       <div role="radiogroup" aria-label="Automation mode" className="grid grid-cols-3 gap-1 rounded-xl bg-surface-2 p-1">
         {MODES.map((m) => {
           const active = m.id === mode;
@@ -48,7 +50,7 @@ export function AutomationPanel({ mode, agent, allPaused }: AutomationPanelProps
             </button>
           );
         })}
-      </div>
+      </div>}
       <p className="mt-3 min-h-10 text-xs leading-relaxed text-muted">{meta.description}</p>
 
       <div

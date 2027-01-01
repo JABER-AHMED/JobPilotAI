@@ -1,11 +1,16 @@
+import { canonical, negated, postingLines, requirementGaps, requirementLines, technologies } from "./requirements";
+import { isSwedenJob } from "./region";
 import type { ApplicationProfile } from "@/lib/schemas";
 import { normalizeText, splitList } from "./normalize";
 import type { Preferences, RawJob, ScoreComponent, ScoreResult } from "./types";
 
 type JobLike = Pick<RawJob, "title" | "location" | "employmentType" | "description">;
-type ProfileLike = Pick<ApplicationProfile, "skills" | "yearsExperience">;
+type ProfileLike = Pick<ApplicationProfile, "skills" | "yearsExperience"> & { languages?: string };
 
 const SYNONYMS: [RegExp, string][] = [
+  [/\b(?:system|mjukvaru|programvaru)utvecklare\b/g, "software developer"],
+  [/\b(full ?stack|front ?end|back ?end) ?utvecklare\b/g, "$1 developer"],
+  [/\butvecklare\b/g, "developer"],
   [/\bfull ?stack\b/g, "fullstack"],
   [/\bfront ?end\b/g, "frontend"],
   [/\bback ?end\b/g, "backend"],
@@ -44,7 +49,14 @@ const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 export function matchSkills(text: string, skills: string[]): string[] {
   const hay = text.toLowerCase();
-  return skills.filter((s) => new RegExp(`(?<![a-z0-9+#])${escapeRe(s.toLowerCase())}(?![a-z0-9+#])`).test(hay));
+  const tools = new Set(technologies(text).map(canonical));
+  const seen = new Set<string>();
+  return skills.filter(s => {
+    const key = canonical(s);
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return tools.has(key) || new RegExp(`(?<![a-z0-9+#])${escapeRe(s.toLowerCase())}(?![a-z0-9+#])`).test(hay);
+  });
 }
 
 export function canonEmployment(s: string | null | undefined): string | null {
@@ -68,6 +80,8 @@ function locationFit(job: JobLike, allowed: string[]): { fit: number; ok: boolea
   if (!loc && !remote) return { fit: 0.5, ok: true, note: "Job location unknown" };
   for (const a of allowed) {
     const al = a.toLowerCase();
+    if (["sweden", "sverige"].includes(al) && isSwedenJob({ source: "", location: loc }))
+      return { fit: 1, ok: true, note: "Swedish workplace" };
     if (/remote/.test(al)) {
       if (!remote) continue;
       const rest = al.replace(/remote|[()\-,]/g, " ").trim();
@@ -86,9 +100,9 @@ function locationFit(job: JobLike, allowed: string[]): { fit: number; ok: boolea
 }
 
 export function requiredYears(description: string): number | null {
-  const re = /(\d{1,2})\s*(?:\+|-\s*\d{1,2})?\s*(?:years?|yrs?)\b[^.\n]{0,40}?\bexperience/gi;
+  const re = /(\d{1,2})\s*(?:\+|[-–]\s*\d{1,2})?\s*(?:years?|yrs?|års?)\b[^\n]{0,55}?\b(?:experience|erfarenhet)/gi;
   let max: number | null = null;
-  for (const m of description.matchAll(re)) {
+  for (const { text } of requirementLines(description)) for (const m of text.matchAll(re)) {
     const n = Number(m[1]);
     if (n <= 25) max = Math.max(max ?? 0, n);
   }
@@ -98,7 +112,8 @@ export function requiredYears(description: string): number | null {
 const MAX_EXTRA_YEARS = 2;
 
 export function scoreJob(job: JobLike, profile: ProfileLike, prefs: Preferences): ScoreResult {
-  const text = `${job.title}\n${job.description ?? ""}`;
+  const positive = postingLines(job.description ?? "").filter(line => !negated.test(line.text));
+  const text = [job.title, ...positive.map(line => line.text)].join("\n");
   const components: ScoreComponent[] = [];
 
   // Role (30)
@@ -109,11 +124,12 @@ export function scoreJob(job: JobLike, profile: ProfileLike, prefs: Preferences)
     label: "Role match",
     max: 30,
     points: Math.round(role.ratio * 30),
-    note: role.best ? `Closest target role: "${role.best}"` : "No target roles configured",
+    note: role.best ? `Closest target role: "${role.best}"` : prefs.targetRoles.length ? "No target role matched" : "No target roles configured",
   });
 
   // Skills (35)
-  const skills = splitList(profile.skills);
+  const skills = [...new Map(splitList(profile.skills).map(s => [canonical(s),s.toLowerCase()])).values()];
+  const gaps = requirementGaps(job.description ?? "", skills, profile.languages ?? "");
   const matched = matchSkills(text, skills);
   const denom = Math.min(Math.max(skills.length, 1), 6);
   const skillRatio = skills.length ? Math.min(1, matched.length / denom) : 0;
@@ -122,8 +138,8 @@ export function scoreJob(job: JobLike, profile: ProfileLike, prefs: Preferences)
     key: "skills",
     label: "Skills",
     max: 35,
-    points: Math.round(skillRatio * 35),
-    note: skills.length ? `Matched ${matched.length}/${skills.length}: ${matched.join(", ") || "none"}` : "No skills configured",
+    points: Math.round(skillRatio * (gaps.length ? 18 : 35)),
+    note: [skills.length ? `Matched ${matched.length}/${skills.length} · ${matched.join(", ") || "none"}` : "No skills configured", ...gaps].join(" · "),
   });
 
   // Location (15)
@@ -142,6 +158,9 @@ export function scoreJob(job: JobLike, profile: ProfileLike, prefs: Preferences)
     } else if (req > years + MAX_EXTRA_YEARS) {
       experience = "too_high";
       expNote = `Requires ${req}+ years; you have ${years}`;
+    } else if (req > years) {
+      experience = "unknown";
+      expNote = `Check experience · posting requests ${req}+ years, profile lists ${years}`;
     } else expNote = `Requires ${req}+ years; you have ${years}`;
   }
   components.push({
@@ -180,6 +199,7 @@ export function scoreJob(job: JobLike, profile: ProfileLike, prefs: Preferences)
       employmentOk,
       skillsOk,
       skillsMatched: matched,
+      requirementGaps: gaps,
       requiredYears: req,
       experience,
     },

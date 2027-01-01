@@ -2,17 +2,18 @@
 
 ## Stack
 
-Next.js 16 (App Router, `cacheComponents`), React 19, TypeScript, Tailwind v4, zod 4, `node:sqlite` (Node 25+), `playwright-core`, tsx for tests. This Next.js version has breaking changes: read `node_modules/next/dist/docs/` before changing framework-level code (see `AGENTS.md`).
+Next.js 16 (App Router, `cacheComponents`), React 19, TypeScript, Tailwind v4, zod 4, PostgreSQL (Node 24 or 26), `playwright-core`, tsx for tests. This Next.js version has breaking changes: read `node_modules/next/dist/docs/` before changing framework-level code (see `AGENTS.md`).
 
 ## Setup
 
 ```bash
-npm install
+npm ci
+# Configure PostgreSQL and .env.local as described in README.md
 npm run dev
 npm test
 ```
 
-The database needs no manual setup: `src/server/db.ts` creates `data/jobpilot.db` (or `DATABASE_PATH`) with `CREATE TABLE IF NOT EXISTS`, then runs `migrate()` which adds columns with `ensureColumn`. To reset, delete the file. Env variables are listed in the README.
+See [setup](../README.md) for the PostgreSQL schema and import process. Repository queries use explicit user predicates and a transaction-local account ID. The scoped SQL helper resolves the signed session or a trusted scheduler context. Nested writes share the active transaction. Keep unscoped pool access limited to authentication, readiness and scheduler account enumeration.
 
 ## Layout
 
@@ -26,7 +27,9 @@ src/lib/        Pure logic, no I/O (unit-testable)
   ai/             AIProvider interface
   automation/     form types, planner, verifier, URL guard (SSRF), report/schedule logic
 src/server/     Infrastructure (server-only)
-  db.ts           SQLite connection, schema, tx()
+  pg.ts           scoped PostgreSQL client and transactions
+  db.ts           legacy SQLite fixture for import tests
+  recruitment.ts  manual confirmations, stage history and conversion metrics
   repo.ts         settings, profile, answers, review queue, audit, agent control, submission gate
   jobs-repo.ts, prep-repo.ts, submit-repo.ts   persistence per area
   discovery.ts    fetch → normalize → score → rules → persist
@@ -73,11 +76,11 @@ Order: profile field → approved library answer → AI template (validated by `
 - **Job source:** implement `SourceAdapter` in `src/lib/sources/`, register in `SOURCES` (`index.ts`).
 - **AI provider:** implement `AIProvider` (`lib/ai/provider.ts`) and wire it in `src/server/ai.ts`.
 - **Status:** add to `APPLICATION_STATUSES`, its label, and the transition map in `status.ts`.
-- **DB column:** add to `CREATE TABLE` and an `ensureColumn` call in `migrate()`.
+- **DB column:** update schema.sql and provide an upgrade for existing PostgreSQL installations.
 
 ## Testing
 
-`npm test` runs `tests/*.test.ts` and `*.test.mts` through tsx with the `react-server` condition (so `server-only` imports work). Each DB-backed test sets `DATABASE_PATH` to a temp directory.
+`npm test` runs `tests/*.test.ts` and `*.test.mts` through tsx with the `react-server` condition (so `server-only` imports work). The runner creates a disposable PostgreSQL cluster. Each database suite uses a different account. After building, run `npm run test:portal` for a full browser journey.
 
 | Suite | Covers |
 | --- | --- |
@@ -98,4 +101,12 @@ Note: ingestion upgrades `http` job URLs to `https`; browser tests rewrite the a
 
 ## Known limits
 
-See [TECHNICAL_DEBT.md](../TECHNICAL_DEBT.md): SQLite instead of Postgres, in-process agent (no queue), no auth, single-page forms only, literal-host SSRF checks, no screenshots, and real-site submission untested.
+See [TECHNICAL_DEBT.md](../TECHNICAL_DEBT.md) for remaining production work.
+
+## Matching regression checks
+
+Run `npm run test:matching` for the curated English and Swedish cases in `src/lib/engine/matching-cases.ts`. Labels specify whether a mandatory technology or language gap exists. Some cases also specify expected skill counts and years. The report counts true positives, false positives and false negatives for gaps, and requires every labelled check to pass. The examples cover spelling variants, alternatives, mixed priorities, exclusions and experience thresholds. They do not measure performance on unseen postings or AI quality.
+
+## Access and upgrades
+
+The test runner applies the access migration twice to a disposable pre-upgrade schema. The separate portal suite uses the fresh schema and runs the web server with the restricted grants in `src/server/runtime-grants.sql`. The test operator issues an invitation before starting the web server. The server role can validate and consume invitations. Only an operator should be able to issue one.

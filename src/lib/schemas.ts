@@ -101,6 +101,7 @@ export const automationSettingsSchema = z.object({
   targetRoles: z.string().trim().max(2000).default(""),
   allowedLocations: z.string().trim().max(2000).default(""),
   allowedEmploymentTypes: z.string().trim().max(500).default(""),
+  disabledSources: z.array(z.enum(["jobtech", "arbeitnow", "remotive"])).default([]),
   scheduleEnabled: z.boolean(),
   scheduleTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM"),
   weekdaysOnly: z.boolean(),
@@ -108,10 +109,11 @@ export const automationSettingsSchema = z.object({
 export type AutomationSettings = z.infer<typeof automationSettingsSchema>;
 
 export const DEFAULT_AUTOMATION_SETTINGS: AutomationSettings = {
-  mode: "autonomous",
+  mode: "approval",
+  disabledSources: [],
   maxPerDay: 10,
   maxPerWeek: 50,
-  minMatchScore: 80,
+  minMatchScore: 70,
   maxPerCompanyPerWeek: 3,
   maxPerRoleCompany: 1,
   targetRoles: "",

@@ -69,7 +69,7 @@ export function evaluateJob(input: {
 
   // Job is otherwise suitable: anything we cannot safely decide goes to manual review.
   const text = `${job.title}\n${job.description ?? ""}`;
-  const flags: ReviewFlag[] = [];
+  const flags: ReviewFlag[] = s.requirementGaps.map(reason => ({ title: "Check a mandatory requirement", reason }));
 
   if (PAYMENT.some((re) => re.test(text))) flags.push({ title: "Payment appears to be required", reason: "The posting mentions a fee or payment. JobPilot never pays to apply." });
   if (SUSPICIOUS.some((re) => re.test(text))) flags.push({ title: "Job appears suspicious", reason: "The posting contains patterns typical of fraudulent offers (off-platform contact, payment methods, sensitive documents)." });
@@ -83,7 +83,7 @@ export function evaluateJob(input: {
   if (REFERENCES_ASKED.test(text) && !profile.references) flags.push({ title: "References requested", reason: "The posting asks for references; none are configured." });
   if (WORK_AUTH.test(text) && !profile.workAuthorization) flags.push({ title: "Work authorization question unclear", reason: "The posting mentions work authorization; your answer is not configured." });
   if (LEGAL.test(text)) flags.push({ title: "Legal declaration or background requirement", reason: "The posting mentions a background check, clearance or legal declaration that cannot safely be answered automatically." });
-  if (s.experience === "unknown") flags.push({ title: "Experience requirement cannot be checked", reason: "The posting states a years-of-experience requirement; your years of experience are not configured." });
+  if (s.experience === "unknown") flags.push({ title: "Experience requirement cannot be checked", reason: "Check the years of experience requested against your profile." });
 
   if (flags.length) return { outcome: "review", reasons: flags.map((f) => f.reason), reviewFlags: flags };
   return { outcome: "qualified", reasons: [`Match score ${score.score} meets the minimum ${settings.minMatchScore}`, "All suitability checks passed"], reviewFlags: [] };

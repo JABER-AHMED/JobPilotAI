@@ -1,112 +1,46 @@
-# Deploying JobPilot AI to a VPS
+# Private deployment
 
-Target: one small always-on Linux server (2 GB RAM, e.g. Hetzner CX22, DigitalOcean, or any Ubuntu 22.04/24.04 VPS), Docker, and Caddy for HTTPS. The agent, scheduler (weekdays 09:00 server time), database and browser all run in one container.
+For a complete Mac-to-server walkthrough, see [Move local PostgreSQL and CV files to Neon and a private Docker server](NEON_DEPLOYMENT.md). It includes a separate path for starting with an empty database.
 
-## 0. What you need
+JobPilot requires a PostgreSQL server reachable from the application container, a persistent volume for CVs and backups, and a private HTTPS endpoint. The supplied Compose file includes Caddy and the application. Provision PostgreSQL separately. Keep the deployment private and restrict access at the network or reverse proxy.
 
-- A VPS with a public IP and SSH access.
-- A domain or subdomain (e.g. `jobs.example.com`) with an **A record** pointing to the VPS IP.
-- This repository (on GitHub, or copy it with `rsync`).
+## Configure
 
-## 1. Prepare the server
+1. Initialise an empty PostgreSQL database with `psql -X -v ON_ERROR_STOP=1 -1 -d "$DATABASE_URL" -f src/server/schema.sql`. For existing PostgreSQL installations, back up the database, stop application traffic and run `npm run db:upgrade` as the schema owner. This applies [001-access.sql](../src/server/migrations/001-access.sql) and [002-cv-files.sql](../src/server/migrations/002-cv-files.sql) in one transaction. It can be rerun. Both npm database commands and the invitation command read the shell environment, falling back to `.env.local`. Check the target before running them.
+2. Create a dedicated login with `CREATE ROLE jobpilot_runtime LOGIN NOSUPERUSER NOBYPASSRLS` and set a password privately with `\password jobpilot_runtime` in psql. Run `psql -X -v ON_ERROR_STOP=1 -1 -d "$DATABASE_URL" -f src/server/runtime-grants.sql` as the schema owner. If using another role name, adapt the grants. Keep schema ownership and invitation issuance separate from the web process.
+3. Copy `.env.production.example` to `.env.production`. Set the runtime `DATABASE_URL` with a host reachable **inside the container**. Generate `AUTH_SECRET` with `openssl rand -hex 32` (minimum 32 bytes in production) and configure TLS for the database connection as appropriate. Leave browser submission off. Set `TZ=Europe/Stockholm` if desired.
+4. Set `DOMAIN` for Caddy in the Compose environment. Run `docker compose up -d --build` and inspect `docker compose ps` and `docker compose logs app`. Check `/api/health`. It returns 503 for invalid authentication settings, unavailable access tables or missing authentication permissions.
+5. Issue an invitation as described below, register via HTTPS and configure your profile. Publish CVs in the builder or upload PDFs under Settings. Keep the volume mounted at `/app/data` when updating containers.
 
-```bash
-ssh root@YOUR_SERVER_IP
-apt-get update && apt-get install -y docker.io docker-compose-v2 git ufw
-timedatectl set-timezone Europe/Stockholm      # the scheduler uses the server's local time
-ufw allow OpenSSH && ufw allow 80 && ufw allow 443 && ufw --force enable
-```
+## Account access
 
-## 2. Get the code and configure
+Production defaults to `REGISTRATION_MODE=invite`. Choose `closed` to stop new registrations or `open` to allow signups without codes. Existing accounts can sign in in all three modes. Development defaults to `open`. Changes take effect after restart.
 
-```bash
-git clone YOUR_REPO_URL /opt/jobpilot && cd /opt/jobpilot
-cp .env.production.example .env.production
-nano .env.production            # set APP_PASSWORD (long and random); keep AUTOMATION_MODE=approval at first
-echo "DOMAIN=jobs.example.com" > .env       # read by docker-compose for Caddy
-```
+From a trusted terminal with an operator connection, run `npm run invite -- candidate@example.org`. The operator needs SELECT on users and SELECT, INSERT, UPDATE and DELETE on registration_invites. The command displays a code once and sends no email. Share it privately with the intended recipient. Enter it at `/register` with the invited email within 48 hours. Issuing another code for the same address invalidates the first. The server stores a digest and consumes the invitation inside the account creation transaction.
 
-Generate a strong password with `openssl rand -base64 24`.
+Sign-in and registration each have a separate five-attempt limit per email in a 15-minute window. A successful request clears its counter. PostgreSQL stores the counters across restarts. Apply request limits at your reverse proxy as well to cover traffic across many addresses.
 
-## 3. Start
+## Operations
 
-```bash
-docker compose up -d --build
-docker compose ps               # app should become "healthy"
-docker compose logs -f app
-```
+Use one scheduler instance. Each minute it checks account schedules using server time. Set `DISABLE_SCHEDULER=true` on additional instances. The scheduler attempts a daily SQL dump after 02:00 and retains the latest 14 files in `/app/data/backups`. Ensure the installed `pg_dump` supports your PostgreSQL server version and the backup connection has permission to read all intended rows. The restricted runtime role cannot dump all users’ rows. Use managed backups or a separate authorised backup job, and verify it independently. Once external backups are confirmed, set `DISABLE_BUILTIN_BACKUPS=true` to skip the built-in dump and keep scheduled discovery running. Check logs for failures.
 
-Open `https://jobs.example.com`, sign in with `APP_PASSWORD`, then fill in **Settings → Application Profile / CVs / Automation**.
+Copy encrypted database backups and CV storage off the host. Database dumps contain account details, CV text, invitation digests and file paths. For `CV_STORAGE=local`, store PDF files separately. With `CV_STORAGE=postgres`, the database also contains the private PDF bytes. Verify that backups include `cv_files`. Deleting a CV listing does not remove its stored PDF or private cache copy. Historical applications may still reference it. Validate restoration into a new empty database using `psql -X -v ON_ERROR_STOP=1 -d "$RESTORE_URL" -f backup.sql`, then restore CV files at their previous paths. Keep submissions disabled throughout verification.
 
-### CV files
+Review [known limits](../TECHNICAL_DEBT.md) before considering public hosting.
 
-CV paths are paths **inside the container**. Copy your PDF into the data volume and register `/app/data/cv.pdf`:
+## Optional mailbox checks
 
-```bash
-docker compose cp ./my-cv.pdf app:/app/data/cv.pdf
-```
+Set `APP_URL` to the exact public HTTPS origin with no trailing slash. Local development can use `http://localhost:3000`. Set a strong random `AUTH_SECRET` and keep provider secrets on the server. Configure either or both integrations.
 
-(The volume `jobpilot-data` is mounted at `/app/data`, so the file persists across rebuilds.)
+| Provider | Web callback path under APP_URL | Environment variables | Delegated scope |
+| --- | --- | --- | --- |
+| Gmail | `/api/mail/gmail` | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | `https://www.googleapis.com/auth/gmail.metadata` |
+| Outlook | `/api/mail/outlook` | `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET` | `https://graph.microsoft.com/Mail.ReadBasic` |
 
-### Migrating your local data (optional)
+For Gmail, enable the Gmail API, configure the [Google web client and consent screen](https://developers.google.com/identity/protocols/oauth2/web-server) and add test users where required. For Outlook, create a [Microsoft web application](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow) supporting personal and organisational accounts. Register the full callback URL with the provider. Restart the server. Verify **Network → Application replies** with a test mailbox before wider use. Ensure the proxy preserves the public origin and avoid logging OAuth query strings.
 
-Instead of re-entering your profile, upload your local database while the app is stopped:
+Each check requests up to 20 inbox messages using [Gmail metadata](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/get) or [Microsoft Graph](https://learn.microsoft.com/en-us/graph/api/user-list-messages?view=graph-rest-1.0). Tokens are used during the callback only. Matched subject excerpts, dates, application IDs and stage suggestions are held in a size-limited encrypted HTTP-only cookie for up to ten minutes. The app does not fetch message bodies or send mail. A provider may retain the user's consent until revoked in their account settings.
 
-```bash
-docker compose stop app
-docker compose cp ./data/jobpilot.db app:/app/data/jobpilot.db   # run from your laptop's copy on the server
-docker compose start app
-```
+## AI and document retention
 
-CV paths stored in it point to your Mac; update them in **Settings → CVs**.
-
-## 4. Health check
-
-`GET /api/health` returns `{"status":"ok"}` (no login needed, no data exposed). Docker uses it for the container healthcheck, and you can point an uptime monitor (UptimeRobot, Better Stack) at `https://jobs.example.com/api/health`.
-
-## 5. Backups
-
-The app writes a consistent snapshot every day after 02:00 server time to `/app/data/backups/jobpilot-YYYY-MM-DD.db` and keeps the newest 14. Each backup is recorded in the Audit Log.
-
-Backups live on the same disk as the database, so also copy them off the server:
-
-```bash
-# from your laptop, e.g. weekly
-docker compose -f /opt/jobpilot/docker-compose.yml cp app:/app/data/backups ./jobpilot-backups
-```
-
-Restore:
-
-```bash
-docker compose stop app
-docker compose cp ./jobpilot-2026-01-07.db app:/app/data/jobpilot.db
-docker compose start app
-```
-
-## 6. Updating
-
-```bash
-cd /opt/jobpilot && git pull && docker compose up -d --build
-```
-
-The database schema migrates automatically on start. Data persists in the volume.
-
-## 7. Security notes
-
-- Login: one password (`APP_PASSWORD`), signed 7-day session cookie, 5 failed attempts lock logins for 15 minutes. Changing `APP_PASSWORD` or `AUTH_SECRET` signs everyone out.
-- Production refuses to serve (HTTP 503) when `APP_PASSWORD` is not set.
-- Cookies are `Secure` in production, so HTTPS is required. Only for http testing set `INSECURE_COOKIES=1`.
-- Port 3000 is bound to `127.0.0.1`; only Caddy (80/443) is public.
-- The database holds personal data. Keep the server patched and SSH key-only.
-- Start in **approval** mode. Move to autonomous only after you've verified several real submissions.
-
-## 8. Troubleshooting
-
-| Symptom | Check |
-| --- | --- |
-| 503 "APP_PASSWORD is not configured" | `.env.production` missing or empty value; `docker compose up -d` again |
-| Can't log in over http | Cookies are `Secure`; use HTTPS or set `INSECURE_COOKIES=1` temporarily |
-| Caddy certificate fails | DNS A record not yet pointing to the server; ports 80/443 open |
-| Chromium crashes | Keep `shm_size: 1gb`; check RAM with `free -m` |
-| Nothing submitted | `ENABLE_BROWSER_SUBMISSION=true`, mode not Manual, agent not paused, limits |
-| Scheduler runs at the wrong hour | Set the server timezone (step 1) |
+Set `AI_ENABLED=true`, `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL` for AI comparison, editing and practice. These buttons transmit posting and candidate excerpts. Filtering removes some contact information but does not anonymise CVs. Local checks remain available. Application preparation uses the provider only with `AI_AUTO_DRAFTS=true`. Review usage in Settings. CV text selected for applications is retained in the application record, including after deleting the source CV. Protect database backups accordingly.

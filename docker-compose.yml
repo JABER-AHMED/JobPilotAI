@@ -4,7 +4,7 @@ services:
     restart: unless-stopped
     env_file: .env.production
     volumes:
-      - jobpilot-data:/app/data   # database + backups
+      - jobpilot-data:/app/data   # CV files and backups
     # Reachable only through Caddy. Remove the next line's 127.0.0.1 to expose directly (not recommended).
     ports:
       - "127.0.0.1:3000:3000"

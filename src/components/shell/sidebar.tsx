@@ -7,6 +7,8 @@ import { Icon, type IconName } from "@/components/ui/icons";
 
 const ICONS: Record<string, IconName> = {
   "/": "dashboard",
+  "/insights": "insights",
+  "/network": "network",
   "/jobs": "search",
   "/applications": "mail",
   "/cv-builder": "file",
@@ -37,7 +39,7 @@ export function Sidebar() {
   const pathname = usePathname();
   if (pathname === "/login") return null;
   return (
-    <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-border bg-surface/80 p-5 backdrop-blur lg:flex">
+    <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col overflow-y-auto border-r border-border bg-surface/80 p-5 backdrop-blur lg:flex">
       <Brand />
       <nav className="mt-8 flex flex-col gap-1" aria-label="Main">
         {NAV_ITEMS.map((item) => {

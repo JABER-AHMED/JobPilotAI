@@ -212,7 +212,7 @@ export function TopMatchesCard({ stats, className }: { stats: DashboardStats; cl
   return (
     <Card
       title="Top matches"
-      description="Swedish jobs are ranked first."
+      description="Qualified jobs in Sweden appear first."
       className={className}
       action={
         <Link href="/jobs" className="text-xs font-medium text-primary hover:underline">
@@ -221,14 +221,14 @@ export function TopMatchesCard({ stats, className }: { stats: DashboardStats; cl
       }
     >
       {stats.topMatches.length === 0 ? (
-        <Empty>Run the agent to discover jobs.</Empty>
+        <Empty>No qualified jobs yet.</Empty>
       ) : (
         <ul className="divide-y divide-border">
           {stats.topMatches.map((j, i) => (
             <li key={j.id} className="flex items-center gap-4 py-3 first:pt-0 last:pb-0">
               <span className="w-4 text-center text-xs font-semibold text-muted">{i + 1}</span>
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-semibold">{j.title}</p>
+                <Link href={`/jobs?status=qualified&q=${encodeURIComponent(j.title.slice(0, 120))}`} className="block truncate text-sm font-semibold hover:text-primary">{j.title}</Link>
                 <p className="mt-0.5 flex items-center gap-2 truncate text-xs text-muted">
                   <span className="truncate">
                     {j.company} · {SOURCE_LABELS[j.source] ?? j.source}
@@ -239,7 +239,7 @@ export function TopMatchesCard({ stats, className }: { stats: DashboardStats; cl
               <span
                 className={cx(
                   "grid size-11 shrink-0 place-items-center rounded-xl text-sm font-bold tabular-nums",
-                  j.score >= 80 ? "bg-success/12 text-success" : j.score >= 60 ? "bg-warning/14 text-warning" : "bg-surface-2 text-muted",
+                  j.score >= 70 ? "bg-success/12 text-success" : j.score >= 50 ? "bg-warning/14 text-warning" : "bg-surface-2 text-muted",
                 )}
                 title={`Match score ${j.score}`}
               >

@@ -22,6 +22,8 @@ const PATHS = {
       <path d="m20 20-3.5-3.5" />
     </>
   ),
+  insights: <path d="M3 3v18h18M8 16v-4m5 4V6m5 10V9" />,
+  network: <><circle cx="9" cy="8" r="4" /><path d="M2 21v-2a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v2M16 4a4 4 0 0 1 0 8m2 2a6 6 0 0 1 4 5v2" /></>,
   mail: (
     <>
       <rect x="3" y="5" width="18" height="14" rx="2.2" />

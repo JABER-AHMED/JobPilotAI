@@ -1,3 +1,4 @@
+import { requireUserId } from "./pg";
 import "server-only";
 import { randomUUID } from "node:crypto";
 import { buildReportText, type AgentReport } from "@/lib/automation/report";
@@ -12,19 +13,21 @@ import { listReviewSince, listSubmitRows, listSubmittedSince, recoverStaleSubmis
 
 export type AgentRunResult = { ok: boolean; message: string; report?: AgentReport; text?: string };
 
-const g = globalThis as unknown as { __jobpilotAgentRunning?: boolean };
+const g = globalThis as unknown as { __jobpilotAgentRunning?: Set<string> };
 
-const shouldStop = () => {
-  const c = getAgentControl();
+const shouldStop = async () => {
+  const c = await getAgentControl();
   return c.cancelRequested || c.status === "paused";
 };
 
 /** One full autonomous cycle: discover → prepare → (submit | queue for approval) → verify → report. */
 export async function runAgent(opts: { trigger: "manual" | "schedule"; automation?: BrowserAutomation | null }): Promise<AgentRunResult> {
-  if (g.__jobpilotAgentRunning) return { ok: false, message: "The agent is already running." };
-  if (getAgentControl().status === "paused") return { ok: false, message: "The agent is paused. Resume it first." };
+  const userId = await requireUserId();
+  const running = g.__jobpilotAgentRunning ??= new Set<string>();
+  if ((await getAgentControl()).status === "paused") return { ok: false, message: "The agent is paused. Resume it first." };
 
-  g.__jobpilotAgentRunning = true;
+  if (running.has(userId)) return { ok: false, message: "Run already in progress." };
+  running.add(userId);
   const runId = randomUUID();
   const startedAt = new Date().toISOString();
   const notes: string[] = [];
@@ -33,10 +36,10 @@ export async function runAgent(opts: { trigger: "manual" | "schedule"; automatio
   const log = (action: string, detail?: string) => appendAudit({ action, detail, actor: "agent", runId });
 
   try {
-    startRun(runId, `agent:${opts.trigger}`);
-    updateAgentControl({ status: "running", cancelRequested: false });
-    log("Agent started", `trigger=${opts.trigger}`);
-    const stale = recoverStaleSubmissions();
+    await startRun(runId, `agent:${opts.trigger}`);
+    await updateAgentControl({ status: "running", cancelRequested: false });
+    await log("Agent started", `trigger=${opts.trigger}`);
+    const stale = await recoverStaleSubmissions();
     if (stale) notes.push(`${stale} interrupted submission(s) marked "verification uncertain"; they will not be retried.`);
 
     const d = await runDiscovery({ trigger: opts.trigger, embedded: true });
@@ -45,25 +48,26 @@ export async function runAgent(opts: { trigger: "manual" | "schedule"; automatio
     } else {
       discovery = d.stats ?? null;
       notes.push(...d.errors);
-      if (!shouldStop()) await prepareQualified();
+      if (process.env.VERCEL === "1") notes.push("Discovery complete. Prepare selected jobs manually on the Jobs page.");
+      else if (!(await shouldStop())) await prepareQualified();
 
-      const mode = getAutomationSettings().mode;
-      const prepared = listSubmitRows("prepared");
+      const mode = (await getAutomationSettings()).mode;
+      const prepared = await listSubmitRows("prepared");
       if (mode === "manual") {
         notes.push(`Manual mode: ${prepared.length} application(s) prepared, nothing submitted.`);
       } else if (mode === "approval") {
-        for (const a of prepared) if (canTransition(a.status, "awaiting_approval")) setApplicationStatus(a.id, "awaiting_approval", null);
-        if (prepared.length) log("Applications awaiting approval", String(prepared.length));
+        for (const a of prepared) if (canTransition(a.status, "awaiting_approval")) await setApplicationStatus(a.id, "awaiting_approval", null);
+        if (prepared.length) await log("Applications awaiting approval", String(prepared.length));
         notes.push(`Approval mode: ${prepared.length} application(s) waiting for your approval.`);
       } else if (!opts.automation) {
         notes.push(`Browser submission is disabled (set ENABLE_BROWSER_SUBMISSION=true); ${prepared.length} application(s) prepared but not submitted.`);
       } else {
         for (const a of prepared) {
-          if (shouldStop()) {
+          if (await shouldStop()) {
             cancelled = true;
             break;
           }
-          const gate = checkSubmissionGate();
+          const gate = await checkSubmissionGate();
           if (!gate.allowed) {
             notes.push(`Stopped submitting: ${gate.reason}.`);
             break;
@@ -73,7 +77,7 @@ export async function runAgent(opts: { trigger: "manual" | "schedule"; automatio
         }
       }
     }
-    cancelled = cancelled || (discovery?.cancelled ?? false) || getAgentControl().cancelRequested;
+    cancelled = cancelled || (discovery?.cancelled ?? false) || (await getAgentControl()).cancelRequested;
 
     const report: AgentReport = {
       runId,
@@ -86,31 +90,34 @@ export async function runAgent(opts: { trigger: "manual" | "schedule"; automatio
       skipped: discovery?.skipped ?? 0,
       averageScore: discovery?.averageScore ?? null,
       topMatch: discovery?.topMatch ?? null,
-      submitted: listSubmittedSince(startedAt),
-      manualReview: listReviewSince(startedAt),
+      submitted: await listSubmittedSince(startedAt),
+      manualReview: await listReviewSince(startedAt),
       notes,
       cancelled,
     };
-    finishRun(runId, cancelled ? "cancelled" : "completed", report);
-    log(cancelled ? "Agent run cancelled" : "Daily report generated", `submitted=${report.submitted.length}, review=${report.manualReview.length}`);
+    await finishRun(runId, cancelled ? "cancelled" : "completed", report);
+    await log(cancelled ? "Agent run cancelled" : "Daily report generated", `submitted=${report.submitted.length}, review=${report.manualReview.length}`);
     return { ok: true, message: cancelled ? "Run cancelled." : "Run complete.", report, text: buildReportText(report) };
   } catch (e) {
     const msg = e instanceof Error ? e.message : "Unknown error";
-    log("Agent run failed", msg);
+    await log("Agent run failed", msg);
     try {
-      finishRun(runId, "failed", { error: msg });
+      await finishRun(runId, "failed", { error: msg });
     } catch {}
     return { ok: false, message: `Agent run failed: ${msg}` };
   } finally {
-    const c = getAgentControl();
-    updateAgentControl({ status: c.status === "running" ? "idle" : c.status, cancelRequested: false });
-    g.__jobpilotAgentRunning = false;
+    try {
+      const c = await getAgentControl();
+      await updateAgentControl({ status: c.status === "running" ? "idle" : c.status, cancelRequested: false });
+    } finally {
+      running.delete(userId);
+    }
   }
 }
 
 /** Submits a single application the user approved (approval mode). */
 export async function approveAndSubmit(id: number, automation: BrowserAutomation | null) {
   if (!automation) return { applicationId: id, outcome: "blocked" as const, detail: "Browser submission is disabled (set ENABLE_BROWSER_SUBMISSION=true)" };
-  appendAudit({ action: "Application approved by user", actor: "user", applicationId: id });
+  await appendAudit({ action: "Application approved by user", actor: "user", applicationId: id });
   return submitApplication(id, { automation, approved: true });
 }
