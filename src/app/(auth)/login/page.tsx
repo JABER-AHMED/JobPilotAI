@@ -1,23 +1,25 @@
-import { Suspense } from "react";
+import { registrationMode } from "@/server/registration";
 import { Icon } from "@/components/ui/icons";
 
-async function Notice({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
-  const { error } = await searchParams;
-  if (!error) return null;
+function Notice({ error }: { error: string | string[] | undefined }) {
+  if (!error || typeof error !== "string") return null;
   const messages: Record<string, string> = {
     missing_credentials: "Email and password are required.",
     invalid: "Incorrect email or password.",
     locked: "Too many attempts. Try again in 15 minutes.",
     exists: "An account with this email already exists.",
+    unavailable: "Sign-in is temporarily unavailable. Please try again later.",
   };
   return (
     <p role="alert" className="mb-5 rounded-xl bg-danger/10 px-4 py-2.5 text-sm text-danger">
-      {messages[error] || "An error occurred."}
+      {Object.hasOwn(messages, error) ? messages[error] : "An error occurred."}
     </p>
   );
 }
 
-export default function LoginPage({ searchParams }: PageProps<"/login">) {
+export default async function LoginPage({ searchParams }: PageProps<"/login">) {
+  const { error } = await searchParams;
+  const mode = registrationMode();
   return (
     <div className="mx-auto mt-16 max-w-md sm:mt-28">
       <div className="mb-8 text-center">
@@ -31,9 +33,7 @@ export default function LoginPage({ searchParams }: PageProps<"/login">) {
         <a href="/demo" className="mt-3 inline-block text-sm font-semibold text-primary hover:underline">Try the interactive demo →</a>
       </div>
       <div className="card-shadow rounded-3xl border border-border bg-surface p-6 sm:p-8">
-        <Suspense fallback={null}>
-          <Notice searchParams={searchParams} />
-        </Suspense>
+        <Notice error={error} />
         <form method="post" action="/api/login" className="space-y-5">
           <div>
             <label className="mb-1.5 block text-sm font-medium" htmlFor="email">
@@ -66,12 +66,12 @@ export default function LoginPage({ searchParams }: PageProps<"/login">) {
             Sign in
           </button>
         </form>
-        <p className="mt-6 text-center text-sm text-muted">
-          Don&apos;t have an account?{" "}
+        {mode !== "closed" && <p className="mt-6 text-center text-sm text-muted">
+          {mode === "invite" ? "Have an invitation?" : "Don’t have an account?"}{" "}
           <a href="/register" className="text-primary hover:underline font-medium">
-            Create one
+            Create an account
           </a>
-        </p>
+        </p>}
       </div>
     </div>
   );

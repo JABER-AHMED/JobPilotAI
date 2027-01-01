@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { Suspense } from "react";
 import { connection } from "next/server";
 import { createCvDocAction } from "@/app/actions";
 import { DocActions } from "@/components/cv/doc-actions";
@@ -75,9 +74,7 @@ export default function CvBuilderPage() {
         </form>
       </Card>
       <h2 className="mb-4 mt-10 text-sm font-semibold">Your CVs</h2>
-      <Suspense fallback={<p className="text-sm text-muted">Loading…</p>}>
-        <Docs />
-      </Suspense>
+      <Docs />
     </>
   );
 }

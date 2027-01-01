@@ -1,11 +1,9 @@
 import { connection } from "next/server";
-import { registrationMode } from "@/server/access";
-import { Suspense } from "react";
+import { registrationMode } from "@/server/registration";
 import { Icon } from "@/components/ui/icons";
 
-async function Notice({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
-  const { error } = await searchParams;
-  if (!error) return null;
+function Notice({ error }: { error: string | string[] | undefined }) {
+  if (!error || typeof error !== "string") return null;
   const messages: Record<string, string> = {
     missing_credentials: "Email and password are required.",
     invitation: "Check the invited email and code. The invitation may have expired or already been used.",
@@ -13,17 +11,19 @@ async function Notice({ searchParams }: { searchParams: Promise<{ error?: string
     invalid: "Incorrect email or password.",
     locked: "Too many attempts. Try again in 15 minutes.",
     exists: "An account with this email already exists.",
+    unavailable: "Account creation is temporarily unavailable. Please try again later.",
   };
   return (
     <p role="alert" className="mb-5 rounded-xl bg-danger/10 px-4 py-2.5 text-sm text-danger">
-      {messages[error] || "An error occurred."}
+      {Object.hasOwn(messages, error) ? messages[error] : "An error occurred."}
     </p>
   );
 }
 
-async function Registration({ searchParams }: PageProps<"/register">) {
+export default async function RegisterPage({ searchParams }: PageProps<"/register">) {
   await connection();
   const mode = registrationMode();
+  const { error } = await searchParams;
   return (
     <div className="mx-auto mt-16 max-w-md sm:mt-28">
       <div className="mb-8 text-center">
@@ -36,9 +36,7 @@ async function Registration({ searchParams }: PageProps<"/register">) {
         <p className="mt-1.5 text-sm text-muted">{mode === "closed" ? "Registration is closed." : mode === "invite" ? "Create your account with an invitation." : "Create your account."}</p>
       </div>
       <div className="card-shadow rounded-3xl border border-border bg-surface p-6 sm:p-8">
-        <Suspense fallback={null}>
-          <Notice searchParams={searchParams} />
-        </Suspense>
+        <Notice error={error} />
         {mode !== "closed" && <form method="post" action="/api/login" className="space-y-5">
           <input type="hidden" name="register" value="true" />
           <div>
@@ -89,8 +87,4 @@ async function Registration({ searchParams }: PageProps<"/register">) {
       </div>
     </div>
   );
-}
-
-export default function RegisterPage(props: PageProps<"/register">) {
-  return <Suspense fallback={<p>Loading registration…</p>}><Registration {...props} /></Suspense>;
 }

@@ -2,12 +2,11 @@ import { NextResponse, type NextRequest } from "next/server";
 import { SESSION_COOKIE, SESSION_TTL_SECONDS, createSession, verifyPassword, getSession } from "@/lib/auth/session";
 import { z } from "zod";
 import { pool } from "@/server/pg";
-import { configured, registerAccount, registrationMode, reserveAttempt, resetAttempts } from "@/server/access";
+import { configured, registerAccount, registrationMode, reserveAttempt, reserveSignupAddress, resetAttempts } from "@/server/access";
 
 const redirect = (to: string) => new NextResponse(null, {status:303,headers:{Location:to,"Cache-Control":"no-store"}});
 
 export async function POST(request: NextRequest) {
-  if (!configured()) return new NextResponse("Account service unavailable", {status:503});
   if (request.headers.get("sec-fetch-site") === "cross-site") return new NextResponse(null,{status:403});
   if (await getSession()) return redirect("/");
 
@@ -16,12 +15,20 @@ export async function POST(request: NextRequest) {
   const password = String(form?.get("password") ?? "");
   const register = form?.get("register") === "true";
   const page = register ? "/register" : "/login";
+  const unavailable = () => request.headers.get("accept")?.includes("text/html")
+    ? redirect(page + "?error=unavailable")
+    : new NextResponse("Account service unavailable", {status:503,headers:{"Cache-Control":"no-store"}});
+  if (!configured()) return unavailable();
   if (!email || !password) return redirect(page + "?error=missing_credentials");
   if (register && registrationMode() === "closed") return redirect("/register");
   if (register && (!z.email().max(254).safeParse(email).success || password.length < 12 || Buffer.byteLength(password) > 72))
     return redirect("/register?error=invalid_registration");
 
   try {
+    if (register && registrationMode() === "open" && process.env.VERCEL === "1") {
+      const address = request.headers.get("x-vercel-forwarded-for")?.split(",")[0].trim();
+      if (address && !await reserveSignupAddress(address)) return redirect("/register?error=locked");
+    }
     if (!await reserveAttempt(email,register)) return redirect(page + "?error=locked");
     let user;
     if (register) {
@@ -42,6 +49,6 @@ export async function POST(request: NextRequest) {
     });
     return res;
   } catch {
-    return new NextResponse("Account service unavailable. Check database access and migrations.",{status:503});
+    return unavailable();
   }
 }

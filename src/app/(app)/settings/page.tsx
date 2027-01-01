@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { Suspense } from "react";
 import { connection } from "next/server";
 import { refresh } from "next/cache";
 import { aiSummary, clearAiCache } from "@/server/ai";
@@ -60,7 +59,7 @@ export default function SettingsPage() {
           </Link>
         ))}
       </div>
-      <Suspense fallback={<p>Loading AI usage…</p>}><Usage /></Suspense>
+      <Usage />
     </>
   );
 }

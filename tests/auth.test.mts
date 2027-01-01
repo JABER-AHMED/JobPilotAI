@@ -28,7 +28,15 @@ test("password comparison", async () => {
 });
 
 const { pool } = await import("../src/server/pg.ts");
-const { ready, reserveAttempt, resetAttempts, registerAccount, registrationMode } = await import("../src/server/access.ts");
+const { ready, reserveAttempt, reserveSignupAddress, resetAttempts, registerAccount, registrationMode } = await import("../src/server/access.ts");
+
+test("public signup rate limits survive email changes and successful registration",async () => {
+  const attempts = await Promise.all(Array.from({length:8},()=>reserveSignupAddress("192.0.2.15")));
+  assert.equal(attempts.filter(Boolean).length,5);
+  await resetAttempts("test@example.org",true);
+  assert.equal(await reserveSignupAddress("192.0.2.15"),false);
+  assert.equal(await reserveSignupAddress("192.0.2.16"),true);
+});
 
 test("shared login attempts are atomic, expire and clear after a successful login", async () => {
   const email = "test-limits@example.org";

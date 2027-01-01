@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { Suspense } from "react";
 import { connection } from "next/server";
 import { Button, EmptyState, PageHeader } from "@/components/ui";
 import { conversionReport, periods, type ConversionRow } from "@/server/recruitment";
@@ -78,6 +77,6 @@ export default function InsightsPage(props:Props) {
   return <>
     <PageHeader title="Interview conversion" description="See which applications turned into interviews and offers."
       actions={<Link className="text-sm font-medium text-primary" href="/applications">Update stages →</Link>} />
-    <Suspense fallback={<p>Loading outcomes…</p>}><Report {...props} /></Suspense>
+    <Report {...props} />
   </>;
 }

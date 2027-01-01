@@ -13,7 +13,7 @@ export function CvsManager({ cvs, maxMB }: { cvs: Cv[]; maxMB: number }) {
   return (
     <div className="space-y-4">
       <Card title="Add or update a CV version">
-        <form action={action} className="grid gap-4 md:grid-cols-2">
+        <form action={action} className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <Field label="Name" name="name" error={err("name")}>
             <input id="name" name="name" className={inputClass} placeholder="Full Stack" />
           </Field>

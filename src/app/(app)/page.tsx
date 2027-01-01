@@ -2,7 +2,6 @@ import { contacts, today } from "@/server/network";
 import { getSession } from "@/lib/auth/session";
 import Link from "next/link";
 import { recruitmentSummary } from "@/server/recruitment";
-import { Suspense } from "react";
 import { connection } from "next/server";
 import { AutomationPanel } from "@/components/dashboard/automation-panel";
 import {
@@ -25,21 +24,7 @@ import { countOpenReviewItems, getAgentControl, getApplicationProfile, getAutoma
 import { getDashboardStats } from "@/server/stats-repo";
 import { getLatestReport } from "@/server/submit-repo";
 
-function Skeleton() {
-  return (
-    <div className="space-y-6" aria-busy>
-      <div className="h-56 animate-pulse rounded-3xl bg-surface-2" />
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-6">
-        {Array.from({ length: 6 }, (_, i) => (
-          <div key={i} className="h-32 animate-pulse rounded-2xl bg-surface-2" />
-        ))}
-      </div>
-      <div className="h-80 animate-pulse rounded-2xl bg-surface-2" />
-    </div>
-  );
-}
-
-async function Dashboard() {
+export default async function Dashboard() {
   await connection();
   const [outcomes, recruiters] = await Promise.all([recruitmentSummary(), contacts()]);
   const day = today();
@@ -104,25 +89,25 @@ async function Dashboard() {
 
       <KpiGrid stats={stats} usage={usage} minScore={settings.minMatchScore} />
 
-      <div className="grid gap-6 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <ActivityCard stats={stats} className="lg:col-span-2" />
         <AutomationPanel hosted={hosted} mode={settings.mode} agent={control.status} allPaused={control.allPaused} />
       </div>
 
-      <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
+      <div className="grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-3">
         <FunnelCard stats={stats} />
         <ScoreCard stats={stats} minScore={settings.minMatchScore} />
         <LimitsCard usage={usage} limits={{ day: settings.maxPerDay, week: settings.maxPerWeek }} nextRun={nextRun} />
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-5">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-5">
         <TopMatchesCard stats={stats} className="lg:col-span-3" />
         <div className="lg:col-span-2">
           <RecentActivityCard stats={stats} />
         </div>
       </div>
 
-      <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
+      <div className="grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-3">
         <SourcesCard stats={stats} />
         <ApplicationStatusCard stats={stats} />
         <SkipReasonsCard stats={stats} />
@@ -130,13 +115,5 @@ async function Dashboard() {
 
       <ReportCard report={report} />
     </div>
-  );
-}
-
-export default function Page() {
-  return (
-    <Suspense fallback={<Skeleton />}>
-      <Dashboard />
-    </Suspense>
   );
 }

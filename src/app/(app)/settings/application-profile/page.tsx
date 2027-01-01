@@ -1,4 +1,3 @@
-import { Suspense } from "react";
 import { connection } from "next/server";
 import { ProfileForm } from "@/components/forms/profile-form";
 import { PageHeader } from "@/components/ui";
@@ -17,9 +16,7 @@ export default function ApplicationProfilePage() {
         title="Application Profile"
         description="Pre-approved answers the agent may reuse. The agent never invents answers: anything missing here goes to manual review."
       />
-      <Suspense fallback={<p className="text-sm text-muted">Loading…</p>}>
-        <Form />
-      </Suspense>
+      <Form />
     </>
   );
 }

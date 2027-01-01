@@ -12,8 +12,10 @@ test("Vercel requires a restricted Neon login, secure cookies and durable PDFs",
   const valid = { ...process.env, VERCEL: "1", REGISTRATION_MODE: "closed", DATABASE_SSL: "true", CV_STORAGE: "postgres",
     DATABASE_URL: "postgresql://jobpilot_runtime:fake@ep-test-pooler.eu.neon.tech/app?sslmode=verify-full" };
   assert.ok(validHostingConfig(valid));
+  assert.ok(validHostingConfig({...valid,REGISTRATION_MODE:"open"}));
+  assert.ok(validHostingConfig({...valid,REGISTRATION_MODE:"invite"}));
   for (const change of [{DATABASE_URL:valid.DATABASE_URL.replace("jobpilot_runtime","owner")}, {INSECURE_COOKIES:"1"},
-    {REGISTRATION_MODE:"open"}, {CV_STORAGE:"local"}, {ENABLE_BROWSER_SUBMISSION:"true"}, {DATABASE_SSL:"false"},
+    {REGISTRATION_MODE:"invalid"}, {CV_STORAGE:"local"}, {ENABLE_BROWSER_SUBMISSION:"true"}, {DATABASE_SSL:"false"},
     {ENABLE_DAILY_DISCOVERY:"true", CRON_ACCOUNT_EMAIL:""}, {AUTH_SECRET:"short"}]) {
     assert.equal(validHostingConfig({...valid, ...change}), false);
   }

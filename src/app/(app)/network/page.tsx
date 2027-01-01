@@ -1,6 +1,5 @@
 import { Contacts } from "./contacts";
 import { Inbox } from "./inbox";
-import { Suspense } from "react";
 import Link from "next/link";
 import { connection } from "next/server";
 import { Button, PageHeader } from "@/components/ui";
@@ -42,6 +41,6 @@ async function Network({searchParams}: Props) {
 export default function NetworkPage(props: Props) {
   return <>
     <PageHeader title="Network" description="Keep track of employers and recruitment conversations." />
-    <Suspense fallback={<p>Loading network…</p>}><Network {...props} /></Suspense>
+    <Network {...props} />
   </>;
 }

@@ -2,7 +2,7 @@
 
 ## Stack
 
-Next.js 16 (App Router, `cacheComponents`), React 19, TypeScript, Tailwind v4, zod 4, PostgreSQL (Node 24 or 26), `playwright-core`, tsx for tests. This Next.js version has breaking changes: read `node_modules/next/dist/docs/` before changing framework-level code (see `AGENTS.md`).
+Next.js 16 (App Router), React 19, TypeScript, Tailwind v4, zod 4, PostgreSQL (Node 24 or 26), `playwright-core`, tsx for tests. Read `node_modules/next/dist/docs/` before changing framework-level code (see `AGENTS.md`).
 
 ## Setup
 
@@ -95,7 +95,7 @@ Note: ingestion upgrades `http` job URLs to `https`; browser tests rewrite the a
 ## Conventions and pitfalls
 
 - Functions passed to `page.evaluate` must be self-contained. `__name` is polyfilled for tsx.
-- Dynamic pages use `<Suspense>` plus `await connection()` (required by `cacheComponents`).
+- Registration and account pages render per request. Keep their primary content visible in the initial HTML. The portal tests cover public signup and the account pages with JavaScript disabled. The demo remains static.
 - Every state-changing agent action writes to the audit log.
 - Never loosen the safety boundary: no CAPTCHA/auth/MFA bypass, no fabricated answers, no resubmission.
 

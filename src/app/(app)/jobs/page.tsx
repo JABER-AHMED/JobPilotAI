@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { Suspense } from "react";
 import { AddJobForm } from "@/components/jobs/add-job-form";
 import { DiscoveryControls } from "@/components/jobs/discovery-controls";
 import { JobsList } from "@/components/jobs/jobs-list";
@@ -66,9 +65,7 @@ export default function JobsPage(props: PageProps<"/jobs">) {
     <>
       <PageHeader title="Jobs" description="Find a role, check the requirements and tailor a CV." />
       <div className="mb-6 space-y-4"><DiscoveryControls /><AddJobForm /></div>
-      <Suspense fallback={<p className="text-sm text-muted">Loading jobs…</p>}>
-        <Jobs {...props} />
-      </Suspense>
+      <Jobs {...props} />
     </>
   );
 }

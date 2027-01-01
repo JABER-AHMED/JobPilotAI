@@ -3,11 +3,9 @@ import { createHash, createHmac } from "node:crypto";
 import { pool } from "./pg";
 import { validHostingConfig } from "./hosting";
 import { hashPassword } from "@/lib/auth/session";
+import { registrationMode } from "./registration";
 
-export function registrationMode() {
-  const mode = process.env.REGISTRATION_MODE ?? (process.env.NODE_ENV === "production" ? "invite" : "open");
-  return mode === "invite" || mode === "open" ? mode : "closed";
-}
+export { registrationMode };
 
 export function configured() {
   const secret = process.env.AUTH_SECRET;
@@ -47,9 +45,20 @@ function bucket(email: string, register: boolean) {
 
 // Reserve a slot before expensive verification, including parallel requests on other app servers.
 export async function reserveAttempt(email: string, register: boolean) {
+  return reserveBucket(bucket(email, register));
+}
+
+// Keep the address bucket separate from the per-email bucket. Signing up with
+// another address or completing registration must not reset this limit.
+export async function reserveSignupAddress(address: string) {
+  return reserveBucket(createHmac("sha256", process.env.AUTH_SECRET!)
+    .update("signup-address:" + address).digest("hex"));
+}
+
+async function reserveBucket(id: string) {
   const db = pool();
   const result = await db`INSERT INTO auth_attempts AS a (bucket, attempts, expires_at)
-    VALUES (${bucket(email,register)}, 1, now() + interval '15 minutes')
+    VALUES (${id}, 1, now() + interval '15 minutes')
     ON CONFLICT (bucket) DO UPDATE SET
       attempts = CASE WHEN a.expires_at <= now() THEN 1 ELSE a.attempts + 1 END,
       expires_at = CASE WHEN a.expires_at <= now() THEN EXCLUDED.expires_at ELSE a.expires_at END

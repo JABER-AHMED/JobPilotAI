@@ -6,7 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createServer } from "node:net";
 import { chromium } from "playwright-core";
 
-test("portal journey from registration to an interview", { timeout: 90000 }, async () => {
+async function startPortal(mode, { unavailable = false } = {}) {
   assert.ok(process.env.JOBPILOT_TEST_DIR, "Run through npm run test:portal");
   const socket = createServer().listen(0, "127.0.0.1");
   await once(socket, "listening");
@@ -15,15 +15,114 @@ test("portal journey from registration to an interview", { timeout: 90000 }, asy
   await once(socket, "close");
   const baseURL = `http://127.0.0.1:${port}`;
   const server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", String(port)], {
-    stdio: "inherit", env: { ...process.env, REGISTRATION_MODE: "invite", APP_URL: baseURL, GOOGLE_CLIENT_ID: "google-fixture", GOOGLE_CLIENT_SECRET: "test-only",
+    stdio: "inherit", env: { ...process.env, ...(unavailable ? {AUTH_SECRET:"short"} : {}),
+      REGISTRATION_MODE: mode, APP_URL: baseURL, GOOGLE_CLIENT_ID: "google-fixture", GOOGLE_CLIENT_SECRET: "test-only",
       MICROSOFT_CLIENT_ID: "ms-fixture", MICROSOFT_CLIENT_SECRET: "test-only", INSECURE_COOKIES: "1", NEXT_TELEMETRY_DISABLED: "1" },
   });
-  let browser, page;
   try {
     for (let i = 0; i < 50; i++) {
-      if ((await fetch(baseURL + "/api/health").catch(() => null))?.ok) break;
+      const response = await fetch(baseURL + "/api/health").catch(() => null);
+      if (response) {
+        assert.equal(response.status,unavailable ? 503 : 200);
+        assert.deepEqual(await response.json(),{status:unavailable ? "error" : "ok"});
+        return {server,baseURL};
+      }
       await delay(200);
     }
+    throw new Error("Portal failed to start");
+  } catch (error) {
+    server.kill();
+    throw error;
+  }
+}
+
+const screens = {
+  "/":"Interview progress",
+  "/jobs":"All jobs",
+  "/applications":"No applications yet",
+  "/insights":"No confirmed applications in this selection",
+  "/network":"Company watchlist",
+  "/cv-builder":"No CVs yet",
+  "/review-queue":"Nothing to review",
+  "/audit-log":"No activity yet",
+  "/settings":"Paid AI is off",
+  "/settings/application-profile":"Save profile",
+  "/settings/automation":"Save settings",
+  "/settings/answers":"Add reusable answer",
+  "/settings/cvs":"Add or update a CV version",
+};
+
+test("public signup and all account screens work without JavaScript", {timeout:90000}, async () => {
+  const {server,baseURL} = await startPortal("open");
+  let browser;
+  try {
+    browser = await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_PATH || undefined});
+    const page = await browser.newPage({baseURL,javaScriptEnabled:false});
+    page.setDefaultTimeout(7500);
+    for (const path of [...Object.keys(screens), "/cv-builder/1","/api/cv/1/pdf"]) {
+      const response = await page.request.get(path,{maxRedirects:0});
+      assert.equal(response.status(),307,path);
+      assert.equal(new URL(response.headers().location,baseURL).pathname,"/login");
+    }
+    await page.goto("/login");
+    await page.getByRole("link",{name:"Create an account"}).click();
+    await page.waitForURL("**/register");
+    await page.getByRole("button",{name:"Create account"}).waitFor();
+    assert.equal(await page.locator("#invitation").count(),0);
+    await page.locator("#email").fill("new-person@example.org");
+    await page.locator("#password").fill("public-fixture-password");
+    await page.getByRole("button",{name:"Create account"}).click();
+    await page.waitForURL(baseURL+"/");
+    for (const [path,content] of Object.entries(screens)) {
+      const r = await page.goto(path);
+      assert.equal(r.status(),200,path);
+      const body = await page.locator("main").innerText();
+      assert.ok(body.includes(content),path+" should show "+content);
+      assert.doesNotMatch(body,/Loading[^\n]*…/);
+    }
+    await page.getByRole("button",{name:"Sign out"}).click();
+    await page.waitForURL("**/login");
+    await page.goto("/register");
+    await page.locator("#email").fill("new-person@example.org");
+    await page.locator("#password").fill("public-fixture-password");
+    await page.getByRole("button",{name:"Create account"}).click();
+    await page.getByRole("alert").filter({hasText:/already exists/}).waitFor();
+  } finally { await browser?.close(); server.kill(); }
+});
+
+test("misconfigured hosting shows a useful error instead of a stalled form", async () => {
+  const {server,baseURL}=await startPortal("open",{unavailable:true});
+  try {
+    for (const register of ["true","false"]) {
+      const response = await fetch(baseURL+"/api/login",{method:"POST",headers:{accept:"text/html"},
+        body:new URLSearchParams({email:"fixture@example.org",password:"example-password",register})});
+      assert.equal(new URL(response.url).pathname,register==="true"?"/register":"/login");
+      assert.match(await response.text(),/temporarily unavailable/);
+    }
+  } finally { server.kill(); }
+});
+
+test("closed registration hides signup and refuses direct submissions", {timeout:30000}, async () => {
+  const {server,baseURL}=await startPortal("closed");
+  try {
+    const login = await fetch(baseURL+"/login");
+    assert.doesNotMatch(await login.text(),/href="\/register"/);
+    const register = await fetch(baseURL+"/register");
+    const html = await register.text();
+    assert.match(html,/Registration is closed/);
+    assert.doesNotMatch(html,/<form|Loading registration/);
+    const response = await fetch(baseURL+"/api/login",{method:"POST",redirect:"manual",
+      body:new URLSearchParams({email:"closed@example.org",password:"closed-test-password",register:"true"})});
+    assert.equal(response.status,303);
+    assert.equal(response.headers.get("location"),"/register");
+    assert.equal(response.headers.get("set-cookie"),null);
+  } finally { server.kill(); }
+});
+
+test("portal journey from registration to an interview", { timeout: 90000 }, async () => {
+  const {server,baseURL} = await startPortal("invite");
+  let browser, page;
+  try {
     browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_PATH || undefined });
     page = await browser.newPage({ baseURL });
     assert.equal((await page.request.get("/api/cron/discovery",{maxRedirects:0})).status(),401);
@@ -56,7 +155,9 @@ test("portal journey from registration to an interview", { timeout: 90000 }, asy
       await click("Start again");
     }
     await page.setViewportSize({width:1280,height:800});
-    await page.goto("/register");
+    await page.goto("/login");
+    await page.getByRole("link",{name:"Create an account"}).click();
+    await page.getByLabel("Invitation code").waitFor();
     const email = "pilot@example.org", password = "example-portal-test";
     const denied = await page.request.post("/api/login", { form: { register:"true",email,password },maxRedirects:0 });
     assert.equal(denied.headers().location,"/register?error=invitation");
@@ -64,6 +165,12 @@ test("portal journey from registration to an interview", { timeout: 90000 }, asy
     await fill({email,password,invitation});
     await click("Create account");
     await show("Interview progress");
+    for (const [path,content] of Object.entries(screens)) {
+      if (path.startsWith("/settings/")) continue;
+      await page.getByRole("navigation",{name:"Main"}).locator('a[href="'+path+'"]').click();
+      await page.waitForURL(baseURL+path);
+      await show(content);
+    }
     await page.goto("/settings/application-profile");
     await fill({ fullName: "Pilot Example", email: "pilot@example.org", phone: "123456789", location: "Stockholm",
       skills: "Node.js, React, TypeScript", yearsExperience: "6" });
@@ -169,13 +276,22 @@ test("portal journey from registration to an interview", { timeout: 90000 }, asy
     await click("Mark followed up");
     await show(/Last contacted/);
     await page.setViewportSize({ width: 390, height: 844 });
-    for (const path of ["/jobs", "/applications", "/cv-builder", "/network", "/insights"]) {
-      await page.goto(path);
+    const overflows = {};
+    for (const path of Object.keys(screens)) {
+      if (path.startsWith("/settings/")) {
+        await page.goto("/settings");
+        await page.locator('main a[href="'+path+'"]').click();
+      } else {
+        await page.getByRole("navigation",{name:"Main"}).locator('a[href="'+path+'"]').click();
+      }
+      await page.waitForURL(baseURL+path);
       await page.locator("main").waitFor();
+      assert.doesNotMatch(await page.locator("main").innerText(),/Loading[^\n]*…|We couldn’t load/);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth ? [] :
         [...document.querySelectorAll("main *")].filter(el => el.getBoundingClientRect().right > innerWidth).map(el => el.className).slice(0,8));
-      assert.deepEqual(overflow, [], path);
+      if (overflow.length) overflows[path] = overflow;
     }
+    assert.deepEqual(overflows, {});
     await click("Sign out");
     await page.waitForURL(/login/);
     await fill({email,password});

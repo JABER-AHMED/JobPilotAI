@@ -3,7 +3,6 @@ import { getSetting } from "@/server/repo";
 import { getJobById } from "@/server/jobs-repo";
 import { tailorCv } from "@/lib/cv/tailor";
 import Link from "next/link";
-import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { CvEditor } from "@/components/cv/editor";
@@ -42,9 +41,7 @@ export default function CvEditPage(props: PageProps<"/cv-builder/[id]">) {
           </Link>
         }
       />
-      <Suspense fallback={<p className="text-sm text-muted">Loading…</p>}>
-        <Editor {...props} />
-      </Suspense>
+      <Editor {...props} />
     </>
   );
 }

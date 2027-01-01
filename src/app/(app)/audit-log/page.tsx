@@ -1,4 +1,3 @@
-import { Suspense } from "react";
 import { connection } from "next/server";
 import { EmptyState, PageHeader } from "@/components/ui";
 import { listAudit } from "@/server/repo";
@@ -14,7 +13,7 @@ async function Log() {
           <time dateTime={e.ts} className="w-44 shrink-0 font-mono text-xs text-muted sm:pt-0.5">
             {new Date(e.ts).toLocaleString("en-GB", { hour12: false })}
           </time>
-          <div>
+          <div className="min-w-0 [overflow-wrap:anywhere]">
             <p className="font-medium">{e.action}</p>
             {e.detail && <p className="text-muted">{e.detail}</p>}
           </div>
@@ -29,9 +28,7 @@ export default function AuditLogPage() {
   return (
     <>
       <PageHeader title="Audit Log" description="Every autonomous action, with timestamps." />
-      <Suspense fallback={<p className="text-sm text-muted">Loading…</p>}>
-        <Log />
-      </Suspense>
+      <Log />
     </>
   );
 }

@@ -3,7 +3,6 @@ import { getAIProvider } from "@/server/ai";
 import { confirmAppliedAction, recordStageAction, selectApplicationCvAction } from "@/app/actions";
 import { getAutomationSettings } from "@/server/repo";
 import { listMilestones, stages } from "@/server/recruitment";
-import { Suspense } from "react";
 import { connection } from "next/server";
 import { ApproveButton } from "@/components/applications/approve-button";
 import { PrepareButton } from "@/components/applications/prepare-button";
@@ -86,9 +85,7 @@ export default function ApplicationsPage() {
   return (
     <>
       <PageHeader title="Applications" description="Review your CV, confirm submissions and track interviews through to an offer." actions={<PrepareButton />} />
-      <Suspense fallback={<p className="text-sm text-muted">Loading…</p>}>
-        <List />
-      </Suspense>
+      <List />
     </>
   );
 }

@@ -11,8 +11,9 @@ const nextConfig: NextConfig = {
     "/cv-builder/*": ["./node_modules/@sparticuz/chromium/bin/**"],
   },
   experimental: { serverActions: { bodySizeLimit: "6mb" } },
-  cacheComponents: true,
-  partialPrefetching: true,
+  // Serve account pages in one request. A cached partial shell can strand visitors
+  // on a loading placeholder if the streamed continuation fails.
+  cacheComponents: false,
   turbopack: {
     root: process.cwd(),
     rules: {

@@ -18,7 +18,7 @@ export function Field({
   children: ReactNode;
 }) {
   return (
-    <div>
+    <div className="min-w-0">
       <label htmlFor={name} className="mb-1.5 block text-sm font-medium">
         {label}
       </label>
